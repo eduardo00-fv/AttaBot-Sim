@@ -6,6 +6,8 @@ Hace el papel de la cámara ArUco + base del lab, hablando el MISMO protocolo:
   - Responde REQUEST_POSITION de cada robot con POSITION_RESPONSE|x|y|θ en el
     marco "de cámara" del lab (origen esquina sup-izq, y hacia abajo, ángulo
     CW), con el jitter medido en el lab (σ=30mm, 2°).
+  - EMPUJA POSE|x|y|θ a cada robot ~20 Hz sin que la pidan, como sendPositions()
+    de la base real. Ocluida, calla en ambos caminos.
   - Rebroadcast de LEADER_POSITION a todos los robots (como el broadcast UDP).
   - Imprime todo DEBUG/STATUS que envían los robots.
   - Log periódico de poses reales: línea "POS|id|x|y|θ" cada 2 s.
@@ -42,6 +44,7 @@ NOISE_POS, NOISE_ANG = 30.0, 2.0      # jitter ArUco genérico (mm, grados)
 VISION_FEED = ('127.0.0.1', 6055)     # adónde va el feed CAM|id,x,y,ang;...
 CONTROL_PORT = 6059                   # donde este supervisor recibe OCCLUDE/COLOR_QUERY
 CAM_INTERVAL = 0.05                   # s entre frames del feed (≈ la C920 del lab)
+POSE_INTERVAL = 0.05                  # s entre POSE empujadas (un cuadro de cámara)
 
 # Jitter POR ROBOT: la marca de cada robot real es distinta (robot_profiles.json)
 try:
@@ -137,6 +140,7 @@ sock.setblocking(False)
 occluded_until = 0.0
 last_pos_log = 0.0
 last_cam_feed = 0.0
+last_pose_push = 0.0
 
 # ── Grabación de video (ATTABOT_MOVIE=/ruta/salida.mp4) ──────────────────────
 # Video nativo de Webots: graba la vista 3D, sin depender del compositor. Pide
@@ -250,6 +254,22 @@ while sup.step(dt) != -1:
         for rid, node in sorted(robots.items()):
             x, y, ang = camera_pose(node)
             print(f'POS|{rid}|{x:.1f}|{y:.1f}|{ang:.1f}')
+
+    # POSE EMPUJADA a todos los robots, como sendPositions() de la base real: el
+    # robot no la pide, llega sola con cada cuadro. Es lo que mantiene corregido
+    # el EKF entre un REQUEST_POSITION y el siguiente (15-23 s medidos en el
+    # lab). Ocluida = la base calla, igual que con REQUEST_POSITION.
+    # En modo solo-cámara NO va: de eso se encarga la base real.
+    if not camera_only and now - last_pose_push >= POSE_INTERVAL \
+            and now >= occluded_until:
+        last_pose_push = now
+        for rid, node in robots.items():
+            x, y, ang = camera_pose(node)
+            sp, sa = aruco_noise(rid)
+            sock.sendto(f'POSE|{x + random.gauss(0, sp):.1f}'
+                        f'|{y + random.gauss(0, sp):.1f}'
+                        f'|{(ang + random.gauss(0, sa)) % 360:.1f}'.encode(),
+                        robot_addr(rid))
 
     # Feed de visión a la base real (modo solo-cámara): detecciones con el
     # jitter de cada marca. Ocluida = frame sin markers, como taparle el lente.

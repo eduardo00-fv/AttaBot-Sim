@@ -16,13 +16,38 @@ La conversión con el mundo Webots ocurre solo en dos puntos:
   - yaw: dθ_cam = −ω_z·dt (el gyro de Webots es CCW+, la cámara CW+)
   - la pose absoluta solo la conoce la base virtual (base_camera.py)
 
-Comandos soportados: MOVE|mm, TURN|deg, POSITIONGT|x|y, ABORT_NAV,
-CONGREGATION|líder|idx|n, CANCEL_CONGREGATION, LEADER_POSITION|id|x|y|θ,
-POSITION_RESPONSE|x|y|θ, GET_STATUS, EKF_NAV|0/1 (conmuta la nav a pose EKF),
-NAV_CONFIG|PARKING_DIST|mm, SEARCH_OBJECT|color, DISPERSE|mm (repulsión entre
-vecinos vía NEIGHBOR_POSITIONS|id,x,y;..., broadcast 1Hz de la base),
-FORMATION|linea/cuna/circulo|líder|idx|n (slot+staging del parking v2 con
-fórmula por figura; slots asignados por la base con anti-cruce).
+COMANDOS — 34 de los 37 que despacha el firmware (comandos.ino). Las respuestas
+usan los MISMOS strings que el robot real, así que las herramientas del lab
+(ir_check.py, la consola, el agente) parsean igual la sim que el hardware.
+
+  Movimiento    MOVE|mm · TURN|deg · WAIT|s · RANDOMW|s · MESSAGE_BASE|n
+  Navegación    GT (POSITIONGT)|x|y · ABORT_NAV · NAV_CONFIG|… · EKF_NAV|0/1
+  Localización  POSITION_RESPONSE|x|y|θ (pull, cuando el robot pregunta)
+                POSE|x|y|θ (push de la base ~20 Hz: es lo que mantiene
+                corregido el EKF entre una pregunta y la siguiente)
+  Enjambre      CONGREGATION|líder|idx|n · CANCEL_CONGREGATION · MEET|x|y[|R]
+                LEADER_POSITION|id|x|y|θ · DISPERSE|mm · NEIGHBOR_POSITIONS
+                FORMATION|linea/cuna/circulo|líder|idx|n
+  Sensores      SENSOR_MASK|L/C/R|0/1 · SENSOR_THRESHOLD|C|n[|SAVE]
+                OBSTACLE_DETECTED|id · CLEAR_EVASION · RESET_EVASION
+  Sesión        CONFIG|START|bcast · CONFIG|DEBUG|n · RESET
+  Consulta      GET_STATUS · GET_YAW · GETPPR · COUNT_MESSAGE
+                SEND_COUNT_MESSAGE · SEARCH_OBJECT|color
+  Calibración   PID|kp|ki|kd[|SAVE] · KFPID|R|H|Q · SETPPR|ppr[|SAVE]
+
+Los de Calibración se aceptan y contestan como el firmware pero NO cambian el
+movimiento: la sim usa cinemática ideal, sin lazo PID de rueda ni encoders por
+pulsos. Se guardan para que GETPPR y el campo Cal: de GET_STATUS respondan.
+
+NO portados, y por qué:
+  CHECK_OBSTACLE  necesita IsRobotObstacle + el estado IDENTIFY_OBSTACLE, que
+                  deciden si lo que bloquea es un compañero (esperar) o algo
+                  fijo (evadir). Acá los robots ya se ven por IR. OBSTACLE_DETECTED
+                  se recibe y se guarda, pero la evasión todavía no se ramifica.
+  SELFTEST        diagnóstico de motor/encoder muerto. En una sim ideal siempre
+                  pasa, así que no informa nada.
+  COLOR_READ      devuelve RGBC crudo del APDS9960; la sim no modela ese sensor
+                  (el color le llega como etiqueta desde el supervisor).
 """
 
 import json
@@ -60,9 +85,34 @@ ARENA_H_MM      = 1750.0     # Solo el default: la base la manda por
 RW_ANGLES    = (30, 45, 60, 75, 90, 135, 180)   # ° (possibleAngles)
 RW_ADVANCES  = (200, 250, 300, 350)             # mm (possibleAdvances)
 
+# Filtro de saltos de HandlePose (AttaBot.ino:184-186). Una pose que salta más
+# que esto se ignora — salvo que ya haya MAX_POSE_JUMP_REJECTS seguidas, ahí se
+# acepta igual: saltos CONSISTENTES significan que la pose interna quedó
+# obsoleta (robot movido a mano, cambio de origen) y sin esa salida el robot
+# ignoraría a la cámara para siempre.
+MAX_POSE_JUMP         = 500.0    # mm
+MAX_ANGLE_JUMP        = 179.0    # °
+MAX_POSE_JUMP_REJECTS = 3
+
+# Ventana móvil de SmoothLeaderPose (navegacion.ino:95) y throttle del broadcast
+# LEADER_POSITION que hace el líder desde POSE. POSE llega ~20 Hz; difundir a esa
+# tasa satura, así que el firmware lo baja a 4 Hz.
+LEADER_SMOOTH_N     = 4
+LEADER_SMOOTH_RESET = 100.0      # mm
+LEADER_CAST_MS      = 250.0
+
 PROP_K_SIDE  = 55.0         # ° de bias lateral máximo (evasión proporcional)
 PROP_K_FRONT = 70.0         # ° de bias frontal máximo (tuneado en sim 2026-07-05)
 AVOID_HORIZON = 0.45        # m — distancia de reacción (tuneado en sim 2026-07-05)
+
+# Retardo tras completar una instrucción (instructionCompletedDelay, AttaBot.ino).
+INSTRUCTION_DONE_MS = 400
+
+# Estado de la sim → entero del enum RobotState del firmware (utils.h:160), para
+# que GET_STATUS informe lo mismo que el robot real. SETTLE es la cola del giro
+# y APPROACH es la aproximación de SEARCH_OBJECT.
+FW_STATE = {'WAIT': 0, 'MOVE': 2, 'TURN': 3, 'SETTLE': 3, 'STOP': 4,
+            'IDLE': 4, 'APPROACH': 12}
 
 MOVE_SPEED   = 8.0          # rad/s de rueda (~178 mm/s)
 TURN_SPEED   = 2.5          # rad/s de rueda (~77 °/s de giro)
@@ -149,6 +199,27 @@ class AttabotFirmware:
         self.last_request = -1e9
         self.pose = None             # última pose ArUco recibida
         self.last_ekfpose = 0.0      # telemetría EKFPOSE periódica
+        self.pose_jump_rejects = 0   # descartes seguidos del filtro de saltos
+        self.leader_sm = []          # ventana de SmoothLeaderPose
+        self.last_leader_cast = -1e9
+
+        # Sensores: máscara por canal (SENSOR_MASK) y umbral del central
+        # (SENSOR_THRESHOLD). L/C/R del firmware ↔ left/front/right acá.
+        self.mask = {'left': False, 'front': False, 'right': False}
+        self.central_thr = 2         # default de centralIRThreshold
+
+        # Calibración y control de bajo nivel. La sim usa cinemática ideal y no
+        # tiene lazo PID de rueda ni encoders por pulsos, así que NADA de esto
+        # cambia el movimiento: se guarda para que SETPPR/GETPPR/PID/KFPID
+        # respondan lo mismo que el firmware y GET_STATUS eche el campo Cal:.
+        self.ppr = 550.0
+        self.yaw_scale = 1.0
+        self.pid = (0.0, 0.0, 0.0)
+        self.kf_pid = (0.0, 0.0, 0.0)
+
+        self.count_messages = 0      # COUNT_MESSAGE / SEND_COUNT_MESSAGE
+        self.wait_until = 0.0        # fin del estado WAIT
+        self.robot_detected = None   # id del compañero que contestó CHECK_OBSTACLE
 
         # Evasión: 'binary' = umbral fijo (los IR de hoy); 'prop' = bias
         # proporcional a la distancia (lo que habilitaría un ToF VL53L0X)
@@ -213,7 +284,10 @@ class AttabotFirmware:
         self.send_base(msg)
 
     def read_ir(self):
-        return {k: (d.getValue() < self.ir_range) for k, d in self.irs.items()}
+        # Un canal enmascarado (SENSOR_MASK|X|1) se reporta SIEMPRE libre, como
+        # en el firmware: es lo que se usa para silenciar un IR fantasma.
+        return {k: (not self.mask[k]) and (d.getValue() < self.ir_range)
+                for k, d in self.irs.items()}
 
     def read_ir_dist(self):
         """Distancias en metros (lo que daría un ToF real)."""
@@ -308,7 +382,19 @@ class AttabotFirmware:
                 self.request_position()
             return
         kind, value = self.queue.pop(0)
-        if kind in ('TURN', 'TURNC'):
+        if kind == 'WAIT':
+            self.stop_motors()
+            self.wait_until = self.now_ms() + value
+            self.state = 'WAIT'
+        elif kind == 'MESSAGE_BASE':
+            # StateMessageBase (estados.ino:301): manda READY si el argumento es
+            # 1 y se queda en WAIT el retardo de instrucción completada.
+            if int(value) == 1:
+                self.send_base('READY')
+            self.stop_motors()
+            self.wait_until = self.now_ms() + INSTRUCTION_DONE_MS
+            self.state = 'WAIT'
+        elif kind in ('TURN', 'TURNC'):
             self.turn_target = value
             self.turn_acc = 0.0
             # correcciones sin brake-lead (fix validado en hardware 18/06:
@@ -326,7 +412,10 @@ class AttabotFirmware:
                             MOVE_SPEED * self.move_sign)
 
     def motion_tick(self):
-        if self.state == 'TURN':
+        if self.state == 'WAIT':
+            if self.now_ms() >= self.wait_until:
+                self.start_next()
+        elif self.state == 'TURN':
             remaining = abs(self.turn_target) - abs(self.turn_acc)
             if remaining <= self.turn_lead:
                 self.stop_motors()
@@ -744,11 +833,154 @@ class AttabotFirmware:
         self.nav_step((x, y, self.pose[2]))
 
     # ── Protocolo UDP ────────────────────────────────────────────────────────
+    def smooth_leader_pose(self, x, y, ang):
+        """Port de SmoothLeaderPose (navegacion.ino:95): media móvil de las
+        últimas N poses, con el ángulo promediado por sin/cos para que no salte
+        en el cruce por 0°. Sin esto el ruido de la cámara del líder se propaga
+        al goal de todos los seguidores.
+
+        Si la pose nueva se aleja de la media más que LEADER_SMOOTH_RESET, la
+        ventana se descarta: el líder se movió de verdad y promediar con el
+        pasado lo dejaría atrás."""
+        if self.leader_sm:
+            ax = sum(p[0] for p in self.leader_sm) / len(self.leader_sm)
+            ay = sum(p[1] for p in self.leader_sm) / len(self.leader_sm)
+            if math.hypot(x - ax, y - ay) > LEADER_SMOOTH_RESET:
+                self.leader_sm.clear()
+        rad = math.radians(ang)
+        self.leader_sm.append((x, y, math.sin(rad), math.cos(rad)))
+        del self.leader_sm[:-LEADER_SMOOTH_N]      # buffer circular de N
+        n = len(self.leader_sm)
+        return (sum(p[0] for p in self.leader_sm) / n,
+                sum(p[1] for p in self.leader_sm) / n,
+                math.degrees(math.atan2(sum(p[2] for p in self.leader_sm),
+                                        sum(p[3] for p in self.leader_sm))) % 360)
+
+    def cast_leader_position(self, x, y, ang):
+        """Difunde la pose del líder ya suavizada. El firmware manda el
+        datagrama dos veces porque el broadcast WiFi no tiene ACK; en localhost
+        no se pierde, así que va una sola. base_camera lo retransmite."""
+        lx, ly, lang = self.smooth_leader_pose(x, y, ang)
+        self.send_base(
+            f'LEADER_POSITION|{self.robot_id}|{lx:.1f}|{ly:.1f}|{lang:.1f}')
+
+    def pose_jump_ok(self, x, y, ang):
+        """Filtro de saltos de HandlePose. False = descartar esta pose."""
+        px, py, pang = self.pose
+        jump = math.hypot(x - px, y - py)
+        dang = abs(normalize_angle(ang - pang))
+        if jump <= MAX_POSE_JUMP and dang <= MAX_ANGLE_JUMP:
+            self.pose_jump_rejects = 0
+            return True
+        self.pose_jump_rejects += 1
+        if self.pose_jump_rejects < MAX_POSE_JUMP_REJECTS:
+            self.debug(f'WARNING: salto brusco Δpos={jump:.0f}mm Δang={dang:.0f}° '
+                       f'— ignorando ({self.pose_jump_rejects}/'
+                       f'{MAX_POSE_JUMP_REJECTS})')
+            return False
+        self.debug(f'WARNING: {self.pose_jump_rejects} saltos seguidos — '
+                   're-sincronizando pose con la cámara')
+        self.pose_jump_rejects = 0
+        return True
+
+    def full_reset(self):
+        """Reset de CONFIG|START (comandos.ino:80): deja el robot como recién
+        arrancado. Importa que limpie el rol de congregación — un robot que
+        quedó de LÍDER en la corrida anterior seguiría difundiendo
+        LEADER_POSITION a 4 Hz en la siguiente e inundaría la red."""
+        self.cong_leader = None
+        self.virtual_target = None
+        self.formation = None
+        self.disperse_target = None
+        self.search_color = None
+        self.awaiting_color = False
+        self.nav.is_active = False
+        self.rw_budget_ms = 0.0
+        self.queue.clear()
+        self.ekf.initialized = False
+        self.pose = None
+        self.pose_jump_rejects = 0
+        self.leader_sm.clear()
+        self.evade_count = 0
+        self.escaping = False
+        self.robot_detected = None
+        self.count_messages = 0
+        self.stop_motors()
+        self.state = 'IDLE'
+
+    def clear_evasion(self, hard):
+        """CLEAR_EVASION (hard=True) y RESET_EVASION (hard=False).
+
+        Los dos limpian el estado de evasión; solo CLEAR_EVASION además tira la
+        cola de instrucciones y frena, como en el firmware."""
+        self.evade_count = 0
+        self.evade_last_ms = -1e9
+        self.escaping = False
+        self.robot_detected = None
+        if hard:
+            self.queue.clear()
+            self.stop_motors()
+            self.state = 'IDLE'
+
+    def status_line(self):
+        """Réplica del STATUS de HandleGetStatus (comandos.ino:880), campo por
+        campo, para que ir_check.py y el agente parseen lo mismo del robot real
+        y del simulado.
+
+        `Prox:` va en -1 a propósito: el firmware informa la proximidad cruda
+        del APDS9960 (0..255) y la sim no modela ese sensor — mide distancia.
+        Inventar una curva sería fingir un dato que no existe."""
+        ir = self.read_ir()
+        px, py, pang = self.pose if self.pose else (0.0, 0.0, 0.0)
+        e = self.ekf
+        return (f'STATUS|ID:{self.robot_id}'
+                f'|State:{FW_STATE.get(self.state, 4)}'
+                f'|NAV:{int(self.nav.is_active)}'
+                f'|Evading:{int(self.escaping)}'
+                f'|Obs:{int(any(ir.values()))}'
+                f'|Sensors:L{int(ir["left"])}-C{int(ir["front"])}-R{int(ir["right"])}'
+                f'|Prox:-1|Thr:{self.central_thr}'
+                f'|Mask:L{int(self.mask["left"])}-C{int(self.mask["front"])}'
+                f'-R{int(self.mask["right"])}'
+                f'|Pos:({px:.1f},{py:.1f},{pang:.1f})'
+                f'|Goal:({self.nav.goal_x:.1f},{self.nav.goal_y:.1f})'
+                f'|Yaw:{self.yaw:.1f}|IMU:1'
+                f'|EKF:({e.x:.0f},{e.y:.0f},{e.pose()[2]:.0f})'
+                f'|Cal:(ppr={self.ppr:.2f},yaw_s={self.yaw_scale:.4f})'
+                f'|EkfNav:{int(self.ekf_nav)}')
+
     def handle(self, msg):
         parts = msg.split('|')
         cmd = parts[0]
 
-        if cmd == 'POSITION_RESPONSE':
+        if cmd == 'POSE':
+            # Port de HandlePose (comandos.ino:194). La Base EMPUJA esto ~20 Hz
+            # sin que nadie lo pida; POSITION_RESPONSE, en cambio, solo llega
+            # cuando el robot PREGUNTA — cada 15-23 s por robot, medido en el
+            # lab. Sin este camino el EKF pasaba todo ese rato integrando
+            # gyro+encoders a ciegas mientras se tiraban ~400 correcciones.
+            #
+            # NO dispara nav_step, igual que el firmware: la navegación sigue
+            # siendo pull (POSITION_RESPONSE → ReactiveNavStep). Correrla a
+            # 20 Hz cambiaría el comportamiento por completo.
+            x, y, ang = float(parts[1]), float(parts[2]), float(parts[3])
+            if self.pose is not None and not self.pose_jump_ok(x, y, ang):
+                return                      # pose rechazada: tampoco entra al EKF
+            self.pose = (x, y, ang)
+            if not self.ekf.initialized:
+                # Como el firmware: inicializar acá es mejor que esperar al
+                # primer REQUEST_POSITION.
+                self.ekf = EKF(x, y, ang)
+                self.ekf.initialized = True
+            else:
+                self.ekf.update_aruco(x, y, ang)
+            # El líder difunde su pose a 4 Hz (POSE llega a 20).
+            if self.cong_leader == self.robot_id and \
+                    self.now_ms() - self.last_leader_cast >= LEADER_CAST_MS:
+                self.last_leader_cast = self.now_ms()
+                self.cast_leader_position(x, y, ang)
+
+        elif cmd == 'POSITION_RESPONSE':
             self.waiting_pos = False
             x, y, ang = float(parts[1]), float(parts[2]), float(parts[3])
             self.pose = (x, y, ang)
@@ -766,7 +998,8 @@ class AttabotFirmware:
                 self.on_leader_position(self.virtual_target[0],
                                         self.virtual_target[1], 0.0)
             if self.cong_leader == self.robot_id:
-                self.send_base(f'LEADER_POSITION|{self.robot_id}|{x:.1f}|{y:.1f}|{ang:.1f}')
+                # Sin throttle, como el firmware: este camino ya es esporádico.
+                self.cast_leader_position(x, y, ang)
             if self.nav.is_active and self.state == 'IDLE':
                 self.nav_step(self.ekf.pose() if self.ekf_nav else self.pose)
 
@@ -986,11 +1219,101 @@ class AttabotFirmware:
                        f'horizonte={self.avoid_horizon:.2f}m')
 
         elif cmd == 'GET_STATUS':
-            e = self.ekf
-            self.send_base(f'STATUS|ID:{self.robot_id}|State:{self.state}'
-                           f'|NAV:{int(self.nav.is_active)}'
-                           f'|Pos:{self.pose}|EKF:({e.x:.0f},{e.y:.0f},{e.pose()[2]:.0f})'
-                           f'|Yaw:{self.yaw:.1f}')
+            self.send_base(self.status_line())
+
+        elif cmd == 'WAIT':
+            # HandleMovementCommand: el argumento va en SEGUNDOS.
+            self.queue.append(('WAIT', float(parts[1]) * 1000.0))
+            if self.state == 'IDLE':
+                self.start_next()
+
+        elif cmd == 'MESSAGE_BASE':
+            self.queue.append(('MESSAGE_BASE', float(parts[1])))
+            if self.state == 'IDLE':
+                self.start_next()
+
+        elif cmd == 'CONFIG':
+            # CONFIG|START|<broadcast> es el arranque de sesión de la base.
+            if parts[1] == 'START':
+                self.full_reset()
+                self.send_base('CONFIG|RECEIVED')
+            elif parts[1] == 'DEBUG':
+                self.send_base('Modo debug activado' if parts[2] != '0'
+                               else 'Modo debug desactivado')
+
+        elif cmd == 'RESET':
+            # El firmware hace ESP.restart(); un controller de Webots no puede
+            # reiniciarse, así que lo más cercano es volver al estado de arranque.
+            self.full_reset()
+            self.debug('RESET: estado reiniciado (la sim no re-arranca el proceso)')
+
+        elif cmd == 'CLEAR_EVASION':
+            self.clear_evasion(hard=True)
+            self.debug('Sistema de evasión reseteado')
+
+        elif cmd == 'RESET_EVASION':
+            self.clear_evasion(hard=False)
+            self.debug('✅ Sistema de evasión reseteado manualmente')
+
+        elif cmd == 'SENSOR_MASK':
+            canal = {'L': 'left', 'C': 'front', 'R': 'right'}.get(parts[1])
+            if canal:
+                self.mask[canal] = parts[2] != '0'
+            self.send_base(f'SENSOR_MASK: L={int(self.mask["left"])} '
+                           f'R={int(self.mask["right"])} '
+                           f'C={int(self.mask["front"])} (1=ignorado)')
+
+        elif cmd == 'SENSOR_THRESHOLD':
+            # Se guarda y se informa como en el firmware, pero NO cambia la
+            # detección: el central de la sim dispara por distancia, no por la
+            # proximidad cruda del APDS que este umbral compara.
+            if parts[1] == 'C' and 0 <= int(parts[2]) <= 255:
+                self.central_thr = int(parts[2])
+                guardado = ' (guardado)' if len(parts) > 3 and parts[3] == 'SAVE' else ''
+                self.send_base(f'SENSOR_THRESHOLD: C={self.central_thr}{guardado}')
+
+        elif cmd == 'GET_YAW':
+            # El firmware informa yaw, si la IMU respondió, y la gravedad medida.
+            # En la sim el gyro siempre está y la gravedad es la nominal.
+            self.send_base(f'YAW|{self.yaw:.2f}|1|9.807')
+
+        elif cmd == 'PID':
+            self.pid = tuple(float(v) for v in parts[1:4])
+            guardado = len(parts) > 4 and parts[4] == 'SAVE'
+            self.send_base(
+                f'PID modificado{" y GUARDADO" if guardado else " temporalmente"}: '
+                f'Kp={self.pid[0]:.2f} Ki={self.pid[1]:.2f} Kd={self.pid[2]:.3f}')
+
+        elif cmd == 'KFPID':
+            self.kf_pid = tuple(float(v) for v in parts[1:4])
+            self.send_base('Filtro de kalman modificado')
+
+        elif cmd == 'SETPPR':
+            ppr = float(parts[1])
+            if 100 < ppr < 5000:
+                self.ppr = ppr
+                guardado = len(parts) > 2 and parts[2] == 'SAVE'
+                self.send_base(
+                    f'PPR modificado{" y GUARDADO" if guardado else " temporalmente"}: '
+                    f'{ppr:.2f} (Robot ID: {self.robot_id})')
+            else:
+                self.send_base('Error: PPR debe estar entre 100-5000')
+
+        elif cmd == 'GETPPR':
+            self.send_base(f'Robot {self.robot_id} - PPR actual: {self.ppr:.2f}, '
+                           f'Chip ID: SIM')
+
+        elif cmd == 'COUNT_MESSAGE':
+            self.count_messages += 1
+
+        elif cmd == 'SEND_COUNT_MESSAGE':
+            self.send_base(f'Robot ID: {self.robot_id}, '
+                           f'Total messages: {self.count_messages}')
+
+        elif cmd == 'OBSTACLE_DETECTED':
+            # Un compañero avisa que ÉL es lo que tengo enfrente: no es un
+            # obstáculo fijo, alcanza con esperar a que se aparte.
+            self.robot_detected = parts[1]
 
     # ── Loop principal ───────────────────────────────────────────────────────
     def run(self):
