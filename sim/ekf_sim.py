@@ -45,6 +45,18 @@ GYRO_SCALE_BIAS_SIGMA = 0.005  # sesgo de escala del gyro post yaw_scale
 
 SUBSTEP = 20.0            # mm por sub-paso de MOVE (igual que la sim base)
 
+# ── Q del EKF — ESPEJO EXACTO de EKFState en utils.h ─────────────────────────
+# La incertidumbre crece con lo que el robot HIZO desde la última corrección
+# (distancia, giro, tiempo), no con cuántas veces se llamó a predict(). Están
+# calibrados contra 786 huecos de cámara del lab (13-08): el error real cae
+# dentro de 2σ en el 95% de los casos. Si cambian allá, cambian acá.
+Q_POS_PER_MM     = 0.7    # mm de error por mm recorrido
+Q_POS_PER_DEG    = 1.5    # mm por grado girado (traslación que el filtro no ve)
+Q_POS_PER_SQRT_S = 15.0   # mm/√s con el robot quieto
+Q_ANG_PER_DEG    = 0.15   # grados por grado girado
+Q_ANG_PER_MM     = 0.08   # grados por mm recorrido
+Q_ANG_PER_SQRT_S = 6.0    # grados/√s con el robot quieto
+
 
 # ── Álgebra 3x3 explícita (portable a C++) ───────────────────────────────────
 def mat3_mult(A, B):
@@ -81,16 +93,34 @@ class EKF:
         self.y = y
         self.th = math.radians(theta_deg)
         # P inicial: confianza media en la pose de arranque (viene de ArUco)
-        self.P = [[ARUCO_POS_SIGMA**2, 0, 0],
-                  [0, ARUCO_POS_SIGMA**2, 0],
+        self.P = [[ARUCO_POS_SIGMA**2 * 0.5, 0, 0],
+                  [0, ARUCO_POS_SIGMA**2 * 0.5, 0],
                   [0, 0, math.radians(ARUCO_ANGLE_SIGMA)**2]]
+        # Lo hecho desde la última corrección: distancia (mm), giro (grados) y
+        # tiempo (s). Es lo que hace que Q no dependa del ritmo del lazo.
+        self.acc_dist = self.acc_turn = self.acc_time = 0.0
         # R ArUco: jitter medido en lab (±30mm, ±2°)
         self.R = [[ARUCO_POS_SIGMA**2, 0, 0],
                   [0, ARUCO_POS_SIGMA**2, 0],
                   [0, 0, math.radians(ARUCO_ANGLE_SIGMA)**2]]
 
-    def predict(self, d, dth_deg):
-        """Propaga con odometría: d = mm de encoders, dth = Δθ del gyro."""
+    @staticmethod
+    def var_pos(dist, turn, secs):
+        return ((Q_POS_PER_MM * dist) ** 2 + (Q_POS_PER_DEG * turn) ** 2
+                + Q_POS_PER_SQRT_S ** 2 * secs)
+
+    @staticmethod
+    def var_ang(dist, turn, secs):
+        return (math.radians(Q_ANG_PER_DEG * turn) ** 2
+                + math.radians(Q_ANG_PER_MM * dist) ** 2
+                + math.radians(Q_ANG_PER_SQRT_S) ** 2 * secs)
+
+    def predict(self, d, dth_deg, dt_s=0.02):
+        """Propaga con odometría: d = mm de encoders, dth = Δθ del gyro.
+
+        dt_s son los segundos desde la llamada anterior; por defecto el
+        `imuReadInterval` del firmware, que es el ritmo al que se llama allá.
+        """
         dth = math.radians(dth_deg)
         c, s = math.cos(self.th), math.sin(self.th)   # θ previo — también para F
         self.x += d * c
@@ -101,11 +131,27 @@ class EKF:
         F = [[1, 0, -d * s],
              [0, 1,  d * c],
              [0, 0, 1]]
-        # Ruido de proceso escalado al movimiento del paso
-        sd  = ENC_DIST_SIGMA * abs(d) + 0.5
-        sth = math.radians(GYRO_DRIFT_SIGMA + GYRO_SCALE_BIAS_SIGMA * abs(dth_deg))
-        Q = [[sd**2, 0, 0], [0, sd**2, 0], [0, 0, sth**2]]
-        self.P = mat3_add(mat3_mult(mat3_mult(F, self.P), mat3_transpose(F)), Q)
+        self.P = mat3_mult(mat3_mult(F, self.P), mat3_transpose(F))
+
+        # Q contra lo acumulado desde la última corrección, no por llamada: ver
+        # el comentario largo en utils.h. Sumar un término fijo por tick hace
+        # que el filtro sea más confiado cuanto más seguido se lo llame.
+        pos0 = self.var_pos(self.acc_dist, self.acc_turn, self.acc_time)
+        ang0 = self.var_ang(self.acc_dist, self.acc_turn, self.acc_time)
+        self.acc_dist += abs(d)
+        self.acc_turn += abs(dth_deg)
+        self.acc_time += max(0.0, dt_s)
+        d_pos = self.var_pos(self.acc_dist, self.acc_turn, self.acc_time) - pos0
+        d_ang = self.var_ang(self.acc_dist, self.acc_turn, self.acc_time) - ang0
+        self.P[0][0] += 0.5 * d_pos
+        self.P[1][1] += 0.5 * d_pos
+        self.P[2][2] += d_ang
+
+    def pos_sigma(self):
+        """σ radial de la posición, en mm — la que el firmware consulta antes de
+        navegar a ciegas (BLIND_NAV_MAX_SIGMA)."""
+        v = self.P[0][0] + self.P[1][1]
+        return math.sqrt(v) if v > 0 else 0.0
 
     def update_aruco(self, zx, zy, zth_deg):
         """Corrección con pose ArUco. H = I, así que K = P(P+R)^-1."""
@@ -119,6 +165,8 @@ class EKF:
         self.th = wrap_rad(self.th + K[2][0] * nu[0] + K[2][1] * nu[1] + K[2][2] * nu[2])
         I_K = [[(1 if i == j else 0) - K[i][j] for j in range(3)] for i in range(3)]
         self.P = mat3_mult(I_K, self.P)
+        # Corregido: lo hecho a ciegas ya está pagado y el conteo vuelve a cero.
+        self.acc_dist = self.acc_turn = self.acc_time = 0.0
 
     def pose(self):
         return self.x, self.y, math.degrees(self.th) % 360

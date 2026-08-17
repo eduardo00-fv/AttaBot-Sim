@@ -346,7 +346,7 @@ class AttabotFirmware:
         if self.state == 'MOVE':
             self.move_acc += abs(d)
 
-        self.ekf.predict(d, d_yaw)
+        self.ekf.predict(d, d_yaw, self.dt / 1000.0)
         return d_yaw
 
     # ── Random walk (port 1:1 de SelectMovementRW, AttaBot.ino) ──────────────
