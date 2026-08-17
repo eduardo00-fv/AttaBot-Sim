@@ -29,6 +29,7 @@ simulation is the code that runs on hardware.
 | `sim/` | 2D kinematic simulation in pure Python — a 1:1 port of the firmware's `ReactiveNav` and of the `EKFState` that lives in `utils.h` | Algorithm work. Runs in seconds, no GUI |
 | `webots/` | 3D simulation with physics (ODE): motors, encoders, gyro, IR range sensors, robot-to-robot collisions | Anything where physics matters — traction, contact, timing |
 | `tools/` | Experiment drivers, world generator, plotting, and a mock of the Webots `controller` module | Batch validation and figures |
+| `ros2/` | A ROS 2 Jazzy container and a bridge node that republishes the base station's pose mirror as topics and TF | Looking at the swarm in rviz2, or feeding ROS tooling |
 
 The Webots controllers **import** the navigation and EKF code from `sim/`. Webots
 contributes physics and nothing else — there is one implementation of each algorithm,
@@ -148,6 +149,9 @@ On Arch Linux, use the Webots **flatpak** (`com.cyberbotics.webots`) — the AUR
   numerical cross-check.
 - `webots/robot_profiles.json` holds the per-robot calibrations and noise **measured in
   the lab**. Update it whenever the robots are recalibrated.
+- `ros2/` listens to the pose mirror the base station sends over UDP, so ROS sees the
+  real lab and Webots as the same source. It reads `Base/configSystem.json` from the
+  robot repository; `ros2/run.sh` mounts it into the container when it is present.
 
 This repository was extracted from
 [`Atta-Bot-P_ed`](https://github.com/eduardo00-fv/Atta-Bot-P_ed) at commit `e7077d6`
