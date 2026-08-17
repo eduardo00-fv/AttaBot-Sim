@@ -1,69 +1,158 @@
 # AttaBot-Sim
 
-Ecosistema de simulación del enjambre [Atta-Bot](https://github.com/jcbrenes/Atta-Bot)
-(TEC): simulación 2D rápida, simulación 3D con física en Webots, y herramientas
-de validación/análisis. Separado del repo del robot para no mezclar la
-infraestructura de simulación (tesis) con el firmware/base del lab.
+Simulation ecosystem for the [Atta-Bot](https://github.com/jcbrenes/Atta-Bot) swarm
+robotics platform (GIRoM research group, Costa Rica Institute of Technology): a fast 2D
+simulator for algorithm work, a Webots 3D simulation with real physics, and the tooling
+to validate both against the lab.
 
-Extraído de [`Atta-Bot-P_ed`](https://github.com/eduardo00-fv/Atta-Bot-P_ed)
-en su estado `e7077d6` (2026-07-04) — la historia previa de estos archivos
-vive allá, en la rama `EKF_Descentralizado`.
+It is kept separate from the robot repository so that simulation infrastructure (thesis
+work) does not mix with the lab's firmware and base station.
 
-## Estructura
+The design rule behind everything here: **simulate the system, not the robot.** The
+simulated robots speak the same UDP protocol as the real ones, on the same port, with
+responses that match the ESP32 firmware character for character — so the real base
+station cannot tell a simulated robot from a physical one, and code validated in
+simulation is the code that runs on hardware.
 
 ```
-sim/       Simulación 2D (Python+matplotlib, sin dependencias de robot)
-           - attabot_sim.py : port 1:1 de ReactiveNavStep del firmware
-           - ekf_sim.py     : EKF [x,y,θ] — espejo exacto del EKFState de utils.h
-webots/    Simulación 3D con física (Webots R2025a)
-           - protos/AttaBot.proto  : el robot con dimensiones reales
-           - worlds/attabot.wbt    : arena 2.4×1.55m (FOV del lab)
-           - controllers/          : "firmware" por robot + base/cámara virtual
-           - robot_profiles.json   : personalidades medidas de los robots reales
-           - TUTORIAL.md / README.md : cómo usar
-tools/     - plot_ekfnav.py   : gráfica de experimentos EKF+oclusión desde logs
-           - mock_webots/     : harness que valida los controllers SIN Webots
-                                (mock del módulo controller + física mínima)
+   THE LAB                             WEBOTS
+   ───────                             ──────
+   ESP32 robot (C++ firmware)      →   attabot_firmware.py (one process per robot)
+   C920 camera + AttaBot_Base      →   base_camera.py (Webots supervisor)
+   UDP port 6060                   →   UDP 127.0.0.1:6060  (the same protocol)
 ```
 
-## Relación con el repo del robot
+## What is inside
 
-- Los controllers de Webots hablan **el mismo protocolo UDP** del sistema real
-  (puerto 6060, `POSITIONGT`, `CONGREGATION`, `REQUEST_POSITION`…) — la
-  referencia de protocolo es `Controller/AttaBot/AttaBot.ino` del repo del robot.
-- `sim/ekf_sim.py` y el `EKFState` de `utils.h` (firmware) son espejos: cualquier
-  cambio en uno debe replicarse en el otro (validar con `tools/mock_webots/` y
-  la cross-validación numérica).
-- `webots/robot_profiles.json` guarda las calibraciones/ruidos MEDIDOS en lab
-  por robot — actualizarlo cuando se recalibre.
+| Layer | What it is | When to use it |
+|---|---|---|
+| `sim/` | 2D kinematic simulation in pure Python — a 1:1 port of the firmware's `ReactiveNav` and of the `EKFState` that lives in `utils.h` | Algorithm work. Runs in seconds, no GUI |
+| `webots/` | 3D simulation with physics (ODE): motors, encoders, gyro, IR range sensors, robot-to-robot collisions | Anything where physics matters — traction, contact, timing |
+| `tools/` | Experiment drivers, world generator, plotting, and a mock of the Webots `controller` module | Batch validation and figures |
+
+The Webots controllers **import** the navigation and EKF code from `sim/`. Webots
+contributes physics and nothing else — there is one implementation of each algorithm,
+not two that can drift apart.
+
+## Results
+
+### Navigating with no camera
+
+The current firmware waits for the camera: if the overhead marker is occluded mid-run,
+the robot stops and waits indefinitely. With `EKF_NAV` enabled, navigation switches to
+the on-board EKF pose and finishes the run.
+
+![EKF finishing a run after the camera dies](docs/img/ekf_blind_run.png)
+
+Camera dies at segment 4, same seed for both:
+
+| | arrived | final distance to goal |
+|---|---|---|
+| EKF-based navigation | yes | **47 mm** |
+| current firmware behaviour (wait for camera) | no | 532 mm |
+
+Over 30 randomized runs with the camera dropping out on 25% of segments
+(`--scenario montecarlo`): **30/30 arrivals**, mean final distance 35 mm, EKF peak error
+36 mm mean (62 mm worst) against 53 mm mean (128 mm worst) for dead reckoning alone.
+
+One honest caveat, visible in the right panel above: on this particular seed the
+filter's own error stays *above* pure odometry. The 2D model's wheels are cleaner than
+a real robot's, so dead reckoning looks better than it has any right to over six
+segments, while the filter pays for the 30 mm ArUco jitter it is fusing. The filter's
+margin shows up where it should — across the 30-run Monte Carlo, and in Webots once the
+measured per-robot asymmetries are switched on.
+
+### Physics, with the real robots' defects
+
+Validated headless on 2026-07-04:
+
+- Goal navigation with full physics: arrives **6 mm** from the goal; `TURN` closes the
+  loop with iterative IMU correction.
+- On-board EKF: innovations of 30–37 mm against 30 mm of injected ArUco jitter — healthy.
+- Blind goal navigation (`EKF_NAV` + a 12 s occlusion): avoided the obstacle without the
+  camera and arrived **16 mm** from the goal; re-acquisition innovation 26 mm.
+- With per-robot asymmetries active: Atta_1 mean innovation 87 mm, Atta_2 37 mm — the
+  same direction as the lab, where Atta_1's marker is the worse one — and both arrive
+  (31 mm / 14 mm).
+
+### Swarm behaviour
+
+![Three robots converging on the leader's ring](docs/img/congregation_3_robots.png)
+
+Congregation, dispersion and line/wedge/circle formations run end to end with 4 robots.
+Parking slots are recomputed as `LEADER_POSITION` messages arrive, exactly as in the
+lab's protocol.
+
+### Firmware parity
+
+34 of the 37 firmware commands are replicated, with responses that match the real
+firmware character for character, so the lab console, `ir_check.py` and the tooling
+parse simulation and hardware identically. The three that are not ported, and why, are
+listed in [docs/COMMAND_REFERENCE.md](docs/COMMAND_REFERENCE.md).
 
 ## Quickstart
 
 ```bash
-# Sim 2D (validación de algoritmos, segundos):
+# 2D: algorithm validation, runs in seconds
 python3 sim/ekf_sim.py --scenario montecarlo
+python3 sim/attabot_sim.py --scenario congregation
 
-# Webots (física, GUI):
+# Webots: physics, GUI
 flatpak run com.cyberbotics.webots webots/worlds/attabot.wbt
-python3 webots/console.py          # consola de comandos (otra terminal)
+python3 webots/console.py            # command console, in another terminal
 
-# Validar controllers sin abrir Webots:
+# Validate the controllers without opening Webots
 python3 tools/mock_webots/harness.py
 
-# La base REAL del lab controlando la simulación (genera PositionLogs/
-# ConsoleLogs en formato lab — orden: base primero, Webots después):
+# The lab's REAL base station driving the simulation (produces PositionLogs/
+# ConsoleLogs in lab format — start the base first, then Webots)
 cd ~/Documents/Atta-Bot-P_ed/Base && python AttaBot_Base.py --sim
 flatpak run com.cyberbotics.webots webots/worlds/attabot.wbt
 
-# E2E automático de lo anterior (GT + oclusión + congregación + verificación):
+# End-to-end run of the above (goal nav + occlusion + congregation + checks)
 python3 tools/experimento_base_real.py
 ```
 
-Cuando la base real toma el puerto 6060, `base_camera.py` lo detecta y pasa a
-**modo solo-cámara**: emite las detecciones (con el jitter de cada marca) a la
-base por UDP y deja de responder posiciones él mismo. Los comandos se escriben
-en la consola de la base, igual que en el lab (`GOTO.1 x y`, `CONGREGATION.1`,
+`tools/mock_webots/` deserves a note: it is a mock of the Webots `controller` module
+with minimal kinematics. Because the simulated firmware only ever touches that API
+(`getDevice`, `step`, …), it can be handed the mock instead of Webots and have its whole
+UDP protocol, state machine and EKF validated in seconds without a GUI. Several bugs
+were caught there before the first real run.
+
+When the real base station takes port 6060, `base_camera.py` detects it and drops into
+**camera-only mode**: it emits detections (with each marker's measured jitter) to the
+base over UDP and stops answering position requests itself. Commands are then typed into
+the base's own console, exactly as in the lab (`GOTO.1 x y`, `CONGREGATION.1`,
 `OCCLUDE.10`).
 
-En Arch: usar el **flatpak** de Webots (`com.cyberbotics.webots`) — el paquete
-AUR `webots-bin` falla al iniciar el rendering. Detalles en `webots/TUTORIAL.md`.
+On Arch Linux, use the Webots **flatpak** (`com.cyberbotics.webots`) — the AUR
+`webots-bin` package segfaults on rendering start-up. Details in
+[webots/TUTORIAL.md](webots/TUTORIAL.md).
+
+## Documentation
+
+| Document | What it covers |
+|---|---|
+| [docs/BUILDING_THE_SIM.md](docs/BUILDING_THE_SIM.md) | How the Webots simulation was built, step by step, assuming no Webots experience — architecture decisions, the PROTO, the two coordinate frames, and the mistakes worth not repeating |
+| [docs/COMMAND_REFERENCE.md](docs/COMMAND_REFERENCE.md) | Every firmware command as the simulation answers it, captured against a 4-robot world |
+| [webots/README.md](webots/README.md) | The Webots layer: architecture, console commands, per-robot profiles |
+| [webots/TUTORIAL.md](webots/TUTORIAL.md) | Driving Webots itself, for someone who has never opened it |
+
+## Relationship to the robot repository
+
+- The Webots controllers speak **the same UDP protocol** as the real system (port 6060,
+  `POSITIONGT`, `CONGREGATION`, `REQUEST_POSITION`…). The protocol reference is
+  `Controller/AttaBot/AttaBot.ino` in the robot repository.
+- `sim/ekf_sim.py` and the firmware's `EKFState` in `utils.h` are mirrors: a change to
+  one must be replicated in the other, and validated with `tools/mock_webots/` plus the
+  numerical cross-check.
+- `webots/robot_profiles.json` holds the per-robot calibrations and noise **measured in
+  the lab**. Update it whenever the robots are recalibrated.
+
+This repository was extracted from
+[`Atta-Bot-P_ed`](https://github.com/eduardo00-fv/Atta-Bot-P_ed) at commit `e7077d6`
+(2026-07-04); the earlier history of these files lives there, on the
+`EKF_Descentralizado` branch.
+
+> Prose and figures are in English; source comments and console output remain in Spanish,
+> matching the lab's working language and the firmware they mirror.

@@ -259,7 +259,7 @@ def scenario_oclusion(seed=7, plot=True):
     print(f"error ODO  máx={max(hist['err_odo']):.0f}mm  "
           f"final={hist['err_odo'][-1]:.0f}mm")
     if plot:
-        plot_run(hist, "GT con oclusión de cámara (segmentos 3-6)",
+        plot_run(hist, "Camera occluded, segments 3-6",
                  "sim_output_ekf_oclusion.png")
     return hist
 
@@ -285,7 +285,7 @@ def scenario_ciego(seed=7, plot=True):
     print(f"baseline: llegó={base['arrived']}  dist_final={base['final_dist']:.0f}mm"
           f"  ← firmware actual: espera cámara para siempre")
     if plot:
-        plot_run(hist, "Cámara muere en el segmento 4 — EKF termina a ciegas",
+        plot_run(hist, "Camera dies at segment 4 - the EKF finishes the run blind",
                  "sim_output_ekf_ciego.png")
     return hist, base
 
@@ -330,10 +330,10 @@ def plot_run(hist, title, outfile):
     ox, oy = zip(*hist['odo'])
     ax1.plot(tx, ty, '--', color=C_TRUTH, lw=2, label='real (ground truth)')
     ax1.plot(ex, ey, '-', color=C_EKF, lw=2, label='EKF')
-    ax1.plot(ox, oy, '-', color=C_ODO, lw=2, label='odometría pura')
+    ax1.plot(ox, oy, '-', color=C_ODO, lw=2, label='odometry only')
     if hist['aruco']:
         mx, my = zip(*hist['aruco'])
-        ax1.plot(mx, my, 'o', color=C_MEAS, ms=4, label='mediciones ArUco')
+        ax1.plot(mx, my, 'o', color=C_MEAS, ms=4, label='ArUco measurements')
     ax1.plot(*GOAL, 'x', color=C_TRUTH, ms=10, mew=2)
     ax1.annotate('goal', GOAL, textcoords='offset points', xytext=(8, 8))
     ax1.set_xlabel('x (mm)'); ax1.set_ylabel('y (mm)')
@@ -343,11 +343,11 @@ def plot_run(hist, title, outfile):
 
     steps = range(len(hist['err_ekf']))
     ax2.plot(steps, hist['err_ekf'], '-', color=C_EKF, lw=2, label='EKF')
-    ax2.plot(steps, hist['err_odo'], '-', color=C_ODO, lw=2, label='odometría pura')
+    ax2.plot(steps, hist['err_odo'], '-', color=C_ODO, lw=2, label='odometry only')
     for s in hist['occl']:
         ax2.axvspan(s - 0.5, s + 0.5, color='#dddddd', zorder=0)
-    ax2.axvspan(0, 0, color='#dddddd', label='cámara ocluida')  # entrada de leyenda
-    ax2.set_xlabel('segmento'); ax2.set_ylabel('error de estimación (mm)')
+    ax2.axvspan(0, 0, color='#dddddd', label='camera occluded')  # entrada de leyenda
+    ax2.set_xlabel('segment'); ax2.set_ylabel('estimation error (mm)')
     ax2.legend(frameon=False); ax2.grid(True, alpha=0.25)
 
     fig.tight_layout()

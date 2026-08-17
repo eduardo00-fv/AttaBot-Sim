@@ -1,131 +1,129 @@
-# Tutorial rápido de Webots para AttaBot
+# Quick Webots tutorial for AttaBot
 
-Guía mínima para manejar la simulación sin haber usado Webots antes.
-Todo está pensado para el mundo `webots/worlds/attabot.wbt`.
+The minimum needed to drive the simulation without ever having used Webots.
+Everything here assumes the world `webots/worlds/attabot.wbt`.
 
-## 1. Abrir
+## 1. Opening it
 
 ```bash
 flatpak run com.cyberbotics.webots webots/worlds/attabot.wbt
 ```
 
-o desde el menú de aplicaciones ("Webots") y luego `File → Open World`.
-(El acceso al home ya quedó configurado con `flatpak override`.)
+or from the application menu ("Webots") followed by `File → Open World`.
+(Home access is already configured through `flatpak override`.)
 
-⚠ NO uses el `webots` de AUR (`/usr/bin/webots`) — segfaultea en esta máquina.
+⚠ Do NOT use the AUR `webots` (`/usr/bin/webots`) — it segfaults on this machine.
 
-⚠ **Una sola instancia a la vez**: los robots usan los puertos UDP 6060–606N;
-si abrís un segundo Webots con el mismo mundo, sus controllers mueren con
-"puerto ocupado". Cerrá el sobrante (`flatpak kill com.cyberbotics.webots`)
-y dale ⏮ Reset al que quede.
+⚠ **One instance at a time**: the robots use UDP ports 6060–606N, so a second Webots
+running the same world kills its own controllers with "port already in use". Close the
+extra one (`flatpak kill com.cyberbotics.webots`) and press ⏮ Reset on the survivor.
 
-## 2. La ventana
+## 2. The window
 
 ```
 ┌───────────────┬──────────────────────────────┐
 │ Scene Tree    │                              │
-│ (árbol de     │        Vista 3D              │
-│  la escena)   │                              │
+│               │        3D view               │
+│               │                              │
 │               │                              │
 ├───────────────┴──────────────────────────────┤
-│ Consola (stdout de los controllers)          │
+│ Console (stdout of every controller)         │
 └──────────────────────────────────────────────┘
 ```
 
-- **Scene Tree (izquierda)**: cada nodo del mundo. Ahí están `Atta_1`,
-  `Atta_2`, las paredes, el obstáculo y `base_camera` (la base virtual).
-  Al expandir un nodo ves/editás sus campos (`translation`, `customData`…).
-- **Vista 3D (centro)**: el mundo físico.
-- **Consola (abajo)**: TODO el stdout — los `DEBUG` de los robots, los `POS`
-  del supervisor, los `EKF innov`. Es el equivalente del ConsoleLog del lab.
+- **Scene Tree (left)**: every node in the world — `Atta_1`, `Atta_2`, the walls, the
+  obstacle and `base_camera` (the virtual base). Expanding a node shows and edits its
+  fields (`translation`, `customData`, …).
+- **3D view (centre)**: the physical world.
+- **Console (bottom)**: all stdout — the robots' `DEBUG` lines, the supervisor's `POS`
+  lines, the `EKF innov` values. It is the equivalent of the lab's ConsoleLog.
 
-## 3. Moverse en la vista 3D
+## 3. Moving around the 3D view
 
-| Acción | Cómo |
+| Action | How |
 |---|---|
-| Rotar la cámara | arrastrar con **click izquierdo** |
-| Desplazar (pan) | arrastrar con **click derecho** |
-| Zoom | **rueda** del mouse |
-| Seleccionar un robot | click sobre él (se resalta y se marca en el árbol) |
-| Seguir al robot con la cámara | seleccionarlo → menú **View → Follow Object** |
-| Perdiste la cámara | **View → Reset Viewpoint** |
+| Rotate the camera | drag with **left click** |
+| Pan | drag with **right click** |
+| Zoom | mouse **wheel** |
+| Select a robot | click it (highlights, and marks it in the tree) |
+| Follow a robot with the camera | select it → **View → Follow Object** |
+| Lost the camera | **View → Reset Viewpoint** |
 
-## 4. Controles de simulación (barra superior)
+## 4. Simulation controls (top bar)
 
-- ⏸ **Pausa** / ▶ **Tiempo real** / ⏩ **Fast** (tan rápido como dé el CPU —
-  útil para experimentos largos; los robots se mueven igual, solo el reloj corre más rápido).
-- ⏮ **Reset**: devuelve el mundo al estado inicial **y relanza los controllers**
-  (es la forma de "reiniciar los robots" después de editar código Python).
-- El contador muestra el tiempo simulado y el factor de velocidad (ej. `1.00x`).
+- ⏸ **Pause** / ▶ **Real time** / ⏩ **Fast** (as fast as the CPU allows — useful for
+  long experiments; the robots behave identically, only the clock runs faster).
+- ⏮ **Reset**: returns the world to its initial state **and relaunches the controllers**
+  — this is how you "restart the robots" after editing Python code.
+- The counter shows simulated time and the speed factor (e.g. `1.00x`).
 
-## 5. Comandar los robots (la "base" del lab)
+## 5. Commanding the robots (the lab's "base")
 
-Con Webots corriendo, en OTRA terminal:
+With Webots running, in ANOTHER terminal:
 
 ```bash
 python3 webots/console.py
 ```
 
-y escribís comandos con el mismo formato de la consola del lab:
+then type commands in the lab console's format:
 
 ```
-1.POSITIONGT|1800|1000      # GT del robot 1
-CONGREGATION.1              # congregación, líder = robot 1
-OCCLUDE.10                  # cámara ciega 10 s (¡mirá el robot seguir!)
-BROADCAST.EKF_NAV|1         # navegación con pose EKF (el modo "a ciegas")
-1.MOVE|500                  # primitivas sueltas
+1.POSITIONGT|1800|1000      # goal navigation, robot 1
+CONGREGATION.1              # congregation, leader = robot 1
+OCCLUDE.10                  # camera blind for 10 s (watch the robot keep going)
+BROADCAST.EKF_NAV|1         # navigate on the EKF pose (the "blind" mode)
+1.MOVE|500                  # individual primitives
 2.TURN|180
 BROADCAST.CANCEL_CONGREGATION
 ```
 
-La respuesta de los robots aparece en la **consola de Webots** (abajo).
+The robots' replies appear in the **Webots console** (bottom).
 
-### El experimento estrella (EKF bajo oclusión)
+### The headline experiment (EKF under occlusion)
 
 ```
 BROADCAST.EKF_NAV|1
 1.POSITIONGT|1800|1000
-(esperar ~6 s)
+(wait ~6 s)
 OCCLUDE.12
 ```
 
-El robot sigue navegando sin cámara usando encoders+gyro fusionados por el
-EKF. Sin `EKF_NAV|1`, con la cámara ocluida se queda esperando (el
-comportamiento del firmware actual). Graficarlo: `plot_ekfnav.py` sobre el
-log (ver README).
+The robot keeps navigating without the camera, fusing encoders and gyro through the EKF.
+Without `EKF_NAV|1`, an occluded camera leaves it waiting — the current firmware's
+behaviour. To plot it: run `plot_ekfnav.py` over the log (see the README).
 
-## 6. Visualizaciones útiles (menú View → Optional Rendering)
+## 6. Useful visualisations (View → Optional Rendering)
 
-- **Show DistanceSensor Rays** — dibuja los rayos IR de cada robot (rojos al
-  detectar). LA opción más útil para entender las evasiones.
-- **Show Contact Points** — puntos de contacto físico (¿se están tocando?).
-- **Show Bounding Objects** — la geometría de colisión real (cilindro+casters).
+- **Show DistanceSensor Rays** — draws each robot's IR rays, red when they detect
+  something. The single most useful option for understanding avoidance.
+- **Show Contact Points** — physical contact points (are they touching?).
+- **Show Bounding Objects** — the actual collision geometry (cylinder plus casters).
 
-## 7. Editar el mundo
+## 7. Editing the world
 
-- **Mover un robot/obstáculo**: seleccionalo y editá `translation` en el árbol
-  (o arrastrá las flechas de colores que aparecen al seleccionarlo).
-  Recordá el mapeo: `x_webots = x_cam/1000 − 1.2`, `y_webots = 0.775 − y_cam/1000`.
-- **Agregar otro obstáculo**: click derecho sobre `obstacle box` en el árbol →
-  Copy → Paste, y cambiale `translation`.
-- **Agregar otro robot**: botón `+` (Add) → `PROTO nodes (Current Project)` →
-  `AttaBot`. Cambiale `name` (Atta_3), `customData` ("3") y `translation`.
-  El puerto UDP será 6060+3 automáticamente.
-- **Guardar**: `File → Save World` — ⚠ SOLO después de un ⏮ Reset, si no
-  guardás los robots donde quedaron parados.
+- **Moving a robot or obstacle**: select it and edit `translation` in the tree (or drag
+  the coloured arrows that appear on selection). Remember the mapping:
+  `x_webots = x_cam/1000 − 1.2`, `y_webots = 0.775 − y_cam/1000`.
+- **Adding another obstacle**: right-click `obstacle box` in the tree → Copy → Paste,
+  then change its `translation`.
+- **Adding another robot**: the `+` (Add) button → `PROTO nodes (Current Project)` →
+  `AttaBot`. Change its `name` (Atta_3), its `customData` ("3") and its `translation`.
+  The UDP port becomes 6060+3 automatically.
+- **Saving**: `File → Save World` — ⚠ ONLY after a ⏮ Reset, otherwise you save the
+  robots wherever they happened to stop.
 
-## 8. Editar el código de los robots
+## 8. Editing the robots' code
 
-- `webots/controllers/attabot_firmware/attabot_firmware.py` — el "firmware".
-- `webots/controllers/base_camera/base_camera.py` — la cámara/base virtual.
-- Después de editar: **⏮ Reset** en Webots (relanza los controllers).
-  Si tocaste el PROTO o el .wbt: `File → Reload World` (Ctrl+Shift+R).
+- `webots/controllers/attabot_firmware/attabot_firmware.py` — the "firmware".
+- `webots/controllers/base_camera/base_camera.py` — the virtual camera and base.
+- After editing: press **⏮ Reset** in Webots (this relaunches the controllers).
+  If you touched the PROTO or the `.wbt`: `File → Reload World` (Ctrl+Shift+R).
 
-## 9. Correr sin GUI (validaciones automáticas)
+## 9. Running without a GUI (automated validation)
 
 ```bash
 flatpak run com.cyberbotics.webots --no-rendering --batch --minimize \
     --mode=fast --stdout --stderr webots/worlds/attabot.wbt
 ```
 
-Los `POS|id|x|y|θ` que imprime el supervisor son el ground truth para métricas.
+The `POS|id|x|y|θ` lines printed by the supervisor are the ground truth for metrics.

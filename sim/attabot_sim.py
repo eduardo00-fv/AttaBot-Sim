@@ -357,8 +357,8 @@ def plot_scenario(world: SimWorld, nav_goals: list, title: str, metrics: list):
     if metrics:
         info = '\n'.join([
             f"Robot {m['id']}: {'✓' if m['arrived'] else '✗'} "
-            f"{m['steps']} pasos | dist final {m['final_dist']:.0f}mm | "
-            f"eficiencia {m.get('efficiency', 0):.2f}"
+            f"{m['steps']} steps | final dist {m['final_dist']:.0f}mm | "
+            f"efficiency {m.get('efficiency', 0):.2f}"
             for m in metrics
         ])
         ax.text(0.02, 0.02, info, transform=ax.transAxes, fontsize=8,
@@ -407,7 +407,7 @@ def scenario_gt_obstacle():
     m = {**metrics_raw, 'id': 1,
          'efficiency': straight / metrics_raw['path_len'] if metrics_raw['path_len'] > 0 else 0}
     print(f"\n── GT con obstáculo ──\n{m}")
-    plot_scenario(world, [(1500, 600)], 'GT con barrera', [m])
+    plot_scenario(world, [(1500, 600)], 'Goal navigation with a barrier', [m])
 
 
 PARKING_DIST = 200.0  # mm — 2*ROBOT_RADIUS + margen; igual que el firmware
@@ -456,7 +456,7 @@ def scenario_congregation():
         all_metrics.append(m)
         print(f"Robot {idx+2}: slot {idx}/{total} → parking ({park_x:.0f},{park_y:.0f}) — {m}")
 
-    plot_scenario(world, [leader_pos] + parking_goals, 'Congregación 3 robots', all_metrics)
+    plot_scenario(world, [leader_pos] + parking_goals, 'Congregation - 3 robots', all_metrics)
 
 
 # ── Main ─────────────────────────────────────────────────────────────────────
