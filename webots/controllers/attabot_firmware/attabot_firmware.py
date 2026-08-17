@@ -343,7 +343,11 @@ class AttabotFirmware:
         d_l = (el - self.prev_enc[0]) * WHEEL_RADIUS_MM * enc_scale
         d_r = (er - self.prev_enc[1]) * WHEEL_RADIUS_MM * enc_scale
         self.prev_enc = (el, er)
-        d = (d_l + d_r) / 2.0 if self.state == 'MOVE' else 0.0
+        # Sin gate por estado, igual que EkfTick ahora: en un giro las ruedas van
+        # en sentidos opuestos y el promedio da ~0 por construcción, mientras que
+        # descartar por estado perdía todo lo que el robot anda fuera de MOVE
+        # (la cola de cada instrucción, la aproximación de SEARCH_OBJECT).
+        d = (d_l + d_r) / 2.0
 
         if self.state == 'TURN':
             self.turn_acc += d_yaw
