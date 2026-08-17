@@ -85,14 +85,17 @@ ARENA_H_MM      = 1750.0     # Solo el default: la base la manda por
 RW_ANGLES    = (30, 45, 60, 75, 90, 135, 180)   # ° (possibleAngles)
 RW_ADVANCES  = (200, 250, 300, 350)             # mm (possibleAdvances)
 
-# Filtro de saltos de HandlePose (AttaBot.ino:184-186). Una pose que salta más
-# que esto se ignora — salvo que ya haya MAX_POSE_JUMP_REJECTS seguidas, ahí se
-# acepta igual: saltos CONSISTENTES significan que la pose interna quedó
-# obsoleta (robot movido a mano, cambio de origen) y sin esa salida el robot
-# ignoraría a la cámara para siempre.
-MAX_POSE_JUMP         = 500.0    # mm
-MAX_ANGLE_JUMP        = 179.0    # °
-MAX_POSE_JUMP_REJECTS = 3
+# Filtro de plausibilidad física de la pose de la cámara (AttaBot.ino:180-200).
+# Lo admisible crece con el tiempo desde la última pose ACEPTADA, porque eso es
+# lo que el robot tuvo para moverse: lo imposible no es "moverse mucho" sino
+# moverse más rápido de lo que la máquina puede. Si lo imposible persiste más de
+# POSE_RESYNC_S, el que está mal es el modelo interno (robot movido a mano) y se
+# re-sincroniza, para no ignorar a la cámara para siempre.
+PLAUSIBLE_SPEED_MMS = 160.0    # mm/s — maxSpeed (~122) + 30%
+PLAUSIBLE_TURN_DPS  = 200.0    # °/s
+POSE_JITTER_MM      = 60.0     # margen aditivo: a dt corto es el que manda
+POSE_JITTER_DEG     = 30.0
+POSE_RESYNC_S       = 1.0
 
 # Ventana móvil de SmoothLeaderPose (navegacion.ino:95) y throttle del broadcast
 # LEADER_POSITION que hace el líder desde POSE. POSE llega ~20 Hz; difundir a esa
@@ -199,7 +202,8 @@ class AttabotFirmware:
         self.last_request = -1e9
         self.pose = None             # última pose ArUco recibida
         self.last_ekfpose = 0.0      # telemetría EKFPOSE periódica
-        self.pose_jump_rejects = 0   # descartes seguidos del filtro de saltos
+        self.pose_reject_since = None  # desde cuándo la cámara manda imposibles
+        self.last_pose_accept = None   # última pose que pasó el filtro (s)
         self.leader_sm = []          # ventana de SmoothLeaderPose
         self.last_leader_cast = -1e9
 
@@ -865,22 +869,36 @@ class AttabotFirmware:
             f'LEADER_POSITION|{self.robot_id}|{lx:.1f}|{ly:.1f}|{lang:.1f}')
 
     def pose_jump_ok(self, x, y, ang):
-        """Filtro de saltos de HandlePose. False = descartar esta pose."""
+        """AcceptCameraPose del firmware. False = descartar esta pose.
+
+        ¿Pudo el robot llegar ahí desde donde la cámara lo vio por última vez?
+        El tope crece con el tiempo transcurrido desde la última pose aceptada.
+        """
+        now = self.now_ms() / 1000.0     # reloj de simulación = millis() del robot
+        if self.last_pose_accept is None:
+            self.last_pose_accept = now
+            return True
+
+        dt = now - self.last_pose_accept
+        max_dist = PLAUSIBLE_SPEED_MMS * dt + POSE_JITTER_MM
+        max_turn = PLAUSIBLE_TURN_DPS * dt + POSE_JITTER_DEG
         px, py, pang = self.pose
         jump = math.hypot(x - px, y - py)
         dang = abs(normalize_angle(ang - pang))
-        if jump <= MAX_POSE_JUMP and dang <= MAX_ANGLE_JUMP:
-            self.pose_jump_rejects = 0
-            return True
-        self.pose_jump_rejects += 1
-        if self.pose_jump_rejects < MAX_POSE_JUMP_REJECTS:
-            self.debug(f'WARNING: salto brusco Δpos={jump:.0f}mm Δang={dang:.0f}° '
-                       f'— ignorando ({self.pose_jump_rejects}/'
-                       f'{MAX_POSE_JUMP_REJECTS})')
-            return False
-        self.debug(f'WARNING: {self.pose_jump_rejects} saltos seguidos — '
-                   're-sincronizando pose con la cámara')
-        self.pose_jump_rejects = 0
+
+        if jump > max_dist or dang > max_turn:
+            if self.pose_reject_since is None:
+                self.pose_reject_since = now
+            if now - self.pose_reject_since < POSE_RESYNC_S:
+                self.debug(f'WARNING: pose imposible {jump:.0f}mm/{dang:.0f}° en '
+                           f'{dt:.2f}s (tope {max_dist:.0f}mm/{max_turn:.0f}°) '
+                           f'— ignorada')
+                return False
+            self.debug(f'WARNING: pose imposible sostenida '
+                       f'{now - self.pose_reject_since:.1f}s — re-sincronizando')
+
+        self.pose_reject_since = None
+        self.last_pose_accept = now
         return True
 
     def full_reset(self):
@@ -899,7 +917,8 @@ class AttabotFirmware:
         self.queue.clear()
         self.ekf.initialized = False
         self.pose = None
-        self.pose_jump_rejects = 0
+        self.pose_reject_since = None
+        self.last_pose_accept = None
         self.leader_sm.clear()
         self.evade_count = 0
         self.escaping = False
