@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Grafica el experimento EKF_NAV+OCCLUDE de Webots desde el log del supervisor.
-Trayectoria real (POS) vs estimación a bordo (EKFPOSE), con el tramo ciego
+Trayectoria real (POS) vs estimación a bordo (EKF_POSE), con el tramo ciego
 marcado. Uso: plot_ekfnav.py <log> <out.png>"""
 import sys
 import math
@@ -30,8 +30,16 @@ for line in open(log, errors='replace'):
         truth.append((float(x), float(y)))
         if occluded:
             blind_truth.append((float(x), float(y)))
-    elif line.startswith('[1] EKFPOSE|1|') or line.startswith('EKFPOSE|1|'):
-        p = line.split('EKFPOSE|1|')[1].split('|')
+    elif 'EKF_POSE|' in line or 'EKFPOSE|' in line:
+        # Forma vigente: '[1] EKF_POSE|x|y|θ|σ|dist' — igual que el firmware, sin
+        # id adentro (lo antepone base_camera al eco). Forma vieja, para logs de
+        # antes del cambio de nombre: 'EKFPOSE|1|x|y|θ'.
+        if line.startswith('[1] EKF_POSE|'):
+            p = line.split('EKF_POSE|')[1].split('|')
+        elif line.startswith('[1] EKFPOSE|1|') or line.startswith('EKFPOSE|1|'):
+            p = line.split('EKFPOSE|1|')[1].split('|')
+        else:
+            continue
         ekf.append((float(p[0]), float(p[1]), occluded))
     if 'llegó' in line:
         break

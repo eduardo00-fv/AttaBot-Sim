@@ -201,7 +201,7 @@ class AttabotFirmware:
         self.waiting_pos = False
         self.last_request = -1e9
         self.pose = None             # última pose ArUco recibida
-        self.last_ekfpose = 0.0      # telemetría EKFPOSE periódica
+        self.last_ekfpose = 0.0      # telemetría EKF_POSE periódica (2Hz)
         self.pose_reject_since = None  # desde cuándo la cámara manda imposibles
         self.last_pose_accept = None   # última pose que pasó el filtro (s)
         self.leader_sm = []          # ventana de SmoothLeaderPose
@@ -1366,12 +1366,19 @@ class AttabotFirmware:
             if self.awaiting_color and self.now_ms() - self.approach_start > 2500:
                 self.approach_start = self.now_ms()
                 self.send_base('COLOR_QUERY')
-            # Telemetría: pose EKF cada 1s mientras navega (para graficar)
-            if self.nav.is_active and self.ekf.initialized \
-               and self.now_ms() - self.last_ekfpose > 1000:
+            # Telemetría pasiva del EKF, 2Hz — mismo nombre, mismo orden y misma
+            # cadencia que el firmware (estados.ino, ekfReportInterval=500ms).
+            # Antes esto mandaba 'EKFPOSE|<id>|x|y|θ', que la Base no parsea: el
+            # id sobra porque la identidad la da el peer UDP, y con otro nombre
+            # las columnas ekf_* del PositionLog quedaban vacías en toda corrida
+            # simulada — o sea que analyze_logs.py --ekf, la herramienta con la
+            # que se juzga el EKF, no corría sobre la sim.
+            if self.ekf.initialized \
+               and self.now_ms() - self.last_ekfpose > 500:
                 self.last_ekfpose = self.now_ms()
                 ex, ey, eth = self.ekf.pose()
-                self.send_base(f'EKFPOSE|{self.robot_id}|{ex:.1f}|{ey:.1f}|{eth:.1f}')
+                self.send_base(f'EKF_POSE|{ex:.1f}|{ey:.1f}|{eth:.1f}'
+                               f'|{self.ekf.pos_sigma():.0f}|{self.ekf.acc_dist:.0f}')
 
 
 if __name__ == '__main__':
