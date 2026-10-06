@@ -1347,7 +1347,14 @@ class AttabotFirmware:
             try:
                 while True:
                     data, _ = self.sock.recvfrom(512)
-                    self.handle(data.decode().strip())
+                    texto = data.decode().strip()
+                    # El firmware no se cae con un comando mal formado: un
+                    # argumento que falta le llega como "" y toInt() da 0. Acá
+                    # 'RANDOMW' a secas mataba el controlador (2026-10-06).
+                    try:
+                        self.handle(texto)
+                    except (IndexError, ValueError) as e:
+                        self.debug(f'comando mal formado, ignorado: {texto!r} ({e})')
             except BlockingIOError:
                 pass
             # Cámara muda + EKF_NAV activo → seguir a ciegas con la pose EKF
