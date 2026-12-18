@@ -1,0 +1,33 @@
+{
+  "arena_mm": [
+    2400.0,
+    1750.0
+  ],
+  "n_obstacles": 2,
+  "n_structural": 0,
+  "occupancy_pct": 1.07,
+  "obstacle_area_d": [
+    2.6
+  ],
+  "passage_d": 3.57,
+  "passage_mm": 375.0,
+  "effective_passage_mm": 640.2,
+  "effective_passage_d": 6.1,
+  "world": "demo_busqueda.wbt",
+  "robots": 4,
+  "obstacles_mm": [
+    [
+      1150.0,
+      500.0,
+      150.0,
+      150.0
+    ],
+    [
+      1250.0,
+      1300.0,
+      150.0,
+      150.0
+    ]
+  ],
+  "structural_mm": []
+}

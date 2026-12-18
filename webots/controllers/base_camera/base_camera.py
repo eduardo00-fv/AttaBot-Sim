@@ -157,9 +157,12 @@ last_pose_push = 0.0
 MOVIE_PATH = os.environ.get('ATTABOT_MOVIE')
 # ATTABOT_MOVIE_ACCEL=4 graba a 4× (una búsqueda de 4 min queda en 1 min).
 MOVIE_ACCEL = int(os.environ.get('ATTABOT_MOVIE_ACCEL', '1'))
+# ATTABOT_MOVIE_SIZE=1920x1080 para tomas de detalle (por defecto 1280x720).
+MOVIE_W, MOVIE_H = (int(v) for v in
+                    os.environ.get('ATTABOT_MOVIE_SIZE', '1280x720').split('x'))
 movie_stopping = False
 if MOVIE_PATH:
-    sup.movieStartRecording(MOVIE_PATH, 1280, 720, 0, 90, MOVIE_ACCEL, False)
+    sup.movieStartRecording(MOVIE_PATH, MOVIE_W, MOVIE_H, 0, 90, MOVIE_ACCEL, False)
     print(f'[base] grabando video → {MOVIE_PATH}')
 
 
