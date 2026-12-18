@@ -98,7 +98,7 @@ PROTO AttaBot [
               geometry Cylinder { radius 0.01379 height 0.0184 }
             }
           ]
-          boundingObject Cylinder { radius 0.02225 height 0.0180 }
+          boundingObject Cylinder { radius 0.02225 height 0.0005 }
           physics Physics { density -1 mass 0.012 }
         }
       }
@@ -126,7 +126,7 @@ PROTO AttaBot [
               geometry Cylinder { radius 0.01379 height 0.0184 }
             }
           ]
-          boundingObject Cylinder { radius 0.02225 height 0.0180 }
+          boundingObject Cylinder { radius 0.02225 height 0.0005 }
           physics Physics { density -1 mass 0.012 }
         }
       }

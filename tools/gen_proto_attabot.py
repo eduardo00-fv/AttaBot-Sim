@@ -50,6 +50,13 @@ MARCADOR_DXF = (49.69, 62.6)
 R_RUEDA = 22.25
 MEDIA_TROCHA = 41.5
 ANCHO_RUEDA = 18.0
+# La rueda CHOCA con un disco angosto, no con los 18 mm que se ven: Webots (ODE)
+# apoya el cilindro en su borde exterior, y con 18 mm la trocha efectiva era
+# 41.5 + 9 = 50.5 mm y cada giro salia ~17.6 % corto respecto de la cinematica
+# (medido 2026-12-18: 737 grados por encoders, 607 por gyro y por la pose real).
+# Con 2 mm quedaba 2.3 % corto; con 0.5 mm, 0.4 % en el giro y 0.3 % en recta.
+# El proto cilindrico (ruedas de 8 mm) giraba ~9 % corto por lo mismo.
+ANCHO_CONTACTO = 0.5
 # Una sola ball caster atras, a ~12 mm del borde trasero (vista lateral).
 CASTER_X = -52.0
 R_CASTER = 6.0
@@ -201,6 +208,7 @@ def texturas(ids):
 def rueda(lado, signo):
     y = signo * MEDIA_TROCHA / 1000
     r, a = R_RUEDA / 1000, ANCHO_RUEDA / 1000
+    ac = ANCHO_CONTACTO / 1000
     return f'''      HingeJoint {{
         jointParameters HingeJointParameters {{
           axis 0 1 0
@@ -225,7 +233,7 @@ def rueda(lado, signo):
               geometry Cylinder {{ radius {r * 0.62:.5f} height {a + 0.0004:.4f} }}
             }}
           ]
-          boundingObject Cylinder {{ radius {r:.5f} height {a:.4f} }}
+          boundingObject Cylinder {{ radius {r:.5f} height {ac:.4f} }}
           physics Physics {{ density -1 mass {MASA_RUEDA} }}
         }}
       }}'''
