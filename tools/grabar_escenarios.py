@@ -28,11 +28,11 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from experimento_base_real import Tail, kill_webots  # noqa: E402
+from experimento_base_real import DEFAULT_BASE, Tail, kill_webots  # noqa: E402
 from grabar_clips import ASPECTO, FOV_H, VIEWPOINT_RX, esperar  # noqa: E402
 
 SIM = os.path.dirname(HERE)
-BASE_DIR = os.path.expanduser('~/Documents/Atta-Bot-P_ed/Base')
+BASE_DIR = DEFAULT_BASE
 # Generado con (el 1 al centro, para que una formación alrededor de él quepa):
 #   python3 tools/gen_world.py --robots 4 --arena 2.4,1.75 --leader 1 --obstacles 800,1150,150 1650,450,150 --targets rojo,1750,1200 verde,650,500 --start '1200,875;400,300;400,1450;2050,450' --colors '0.9 0.9 0.9;0.25 0.4 0.8;0.95 0.75 0.2;0.55 0.35 0.7' --out webots/worlds/demo_agente.wbt
 MUNDO = os.path.join(SIM, 'webots', 'worlds', 'demo_agente.wbt')

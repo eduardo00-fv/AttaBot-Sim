@@ -8,7 +8,8 @@ set -euo pipefail
 
 IMAGE=attabot-ros2:jazzy
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ROBOT_REPO="${HOME}/Documents/Atta-Bot-P_ed"
+# El repo del robot vive al lado de este (~/Proyectos/attabot/).
+ROBOT_REPO="$(cd "${REPO_ROOT}/.." && pwd)/Atta-Bot-P_ed"
 
 if ! docker image inspect "${IMAGE}" >/dev/null 2>&1; then
     echo "Falta la imagen ${IMAGE}. Construila con:"

@@ -14,7 +14,7 @@ Orden de arranque OBLIGATORIO: base primero (toma 127.0.0.1:6060), Webots
 después (base_camera.py encuentra el puerto tomado y entra en modo solo-cámara).
 
 Uso:
-    python tools/experimento_base_real.py [--base-dir ~/Documents/Atta-Bot-P_ed/Base]
+    python tools/experimento_base_real.py [--base-dir ../Atta-Bot-P_ed/Base]
 """
 
 import argparse
@@ -29,7 +29,8 @@ import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORLD = os.path.join(REPO, 'webots', 'worlds', 'attabot.wbt')
-DEFAULT_BASE = os.path.expanduser('~/Documents/Atta-Bot-P_ed/Base')
+# Atta-Bot-P_ed vive al lado de este repo (~/Proyectos/attabot/).
+DEFAULT_BASE = os.path.join(os.path.dirname(REPO), 'Atta-Bot-P_ed', 'Base')
 RAW_LOG = '/tmp/experimento_base_real.log'
 
 

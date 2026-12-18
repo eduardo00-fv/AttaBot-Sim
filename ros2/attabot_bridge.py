@@ -39,7 +39,6 @@ from tf2_ros import TransformBroadcaster
 CONFIG_CANDIDATES = (
     Path('/ws/Atta-Bot-P_ed/Base/configSystem.json'),
     Path(__file__).resolve().parents[2] / 'Atta-Bot-P_ed' / 'Base' / 'configSystem.json',
-    Path.home() / 'Documents' / 'Atta-Bot-P_ed' / 'Base' / 'configSystem.json',
 )
 CONFIG = next((p for p in CONFIG_CANDIDATES if p.exists()), CONFIG_CANDIDATES[0])
 

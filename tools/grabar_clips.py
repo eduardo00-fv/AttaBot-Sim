@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 
-SIM = os.path.expanduser('~/Documents/AttaBot-Sim')
+SIM = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HERE = os.path.dirname(os.path.abspath(__file__))
 # OJO: Webots corre en el sandbox de flatpak con acceso SOLO a home. Si el
 # destino cae fuera (p.ej. /tmp), movieIsReady() igual dice «VIDEO LISTO» pero

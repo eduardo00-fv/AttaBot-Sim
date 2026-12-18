@@ -107,7 +107,7 @@ python3 tools/mock_webots/harness.py
 
 # The lab's REAL base station driving the simulation (produces PositionLogs/
 # ConsoleLogs in lab format — start the base first, then Webots)
-cd ~/Documents/Atta-Bot-P_ed/Base && python AttaBot_Base.py --sim
+cd ../Atta-Bot-P_ed/Base && python AttaBot_Base.py --sim
 flatpak run com.cyberbotics.webots webots/worlds/attabot.wbt
 
 # End-to-end run of the above (goal nav + occlusion + congregation + checks)
