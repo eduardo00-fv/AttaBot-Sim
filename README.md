@@ -1,12 +1,16 @@
 # AttaBot-Sim
 
-Simulation ecosystem for the [Atta-Bot](https://github.com/jcbrenes/Atta-Bot) swarm
-robotics platform (GIRoM research group, Costa Rica Institute of Technology): a fast 2D
-simulator for algorithm work, a Webots 3D simulation with real physics, and the tooling
-to validate both against the lab.
+A simulation ecosystem for small differential-drive swarm robots: a fast 2D simulator
+for algorithm work, a Webots 3D simulation with real physics, and the tooling to validate
+both against physical robots.
 
-It is kept separate from the robot repository so that simulation infrastructure (thesis
-work) does not mix with the lab's firmware and base station.
+AttaBot-Sim is an independent project by Eduardo Fallas Valverde. It was built to solve a
+concrete problem, testing swarm behaviours without depending on lab time, and its first
+target is the [Atta-Bot](https://github.com/jcbrenes/Atta-Bot) platform developed by the
+GIRoM research group (Costa Rica Institute of Technology). It is not an official GIRoM or
+TEC project: it lives in its own repository, and its approach carries over to other
+robots that talk to a base station over a similar protocol. The Atta-Bot hardware design
+and firmware it models belong to that project and are credited as such.
 
 The design rule behind everything here: **simulate the system, not the robot.** The
 simulated robots speak the same UDP protocol as the real ones, on the same port, with
@@ -160,3 +164,9 @@ This repository was extracted from
 
 > Prose and figures are in English; source comments and console output remain in Spanish,
 > matching the lab's working language and the firmware they mirror.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The license covers the code in this repository; the Atta-Bot
+hardware design and firmware that the simulation models belong to the
+[Atta-Bot](https://github.com/jcbrenes/Atta-Bot) project.
