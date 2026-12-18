@@ -45,6 +45,13 @@ VISION_FEED = ('127.0.0.1', 6055)     # adónde va el feed CAM|id,x,y,ang;...
 CONTROL_PORT = 6059                   # donde este supervisor recibe OCCLUDE/COLOR_QUERY
 CAM_INTERVAL = 0.05                   # s entre frames del feed (≈ la C920 del lab)
 POSE_INTERVAL = 0.05                  # s entre POSE empujadas (un cuadro de cámara)
+# Marcadores de las esquinas de la arena, como los impresos del lab: la base real
+# saca de ellos la cerca virtual. Tienen que ser los de corner_markers_mm en
+# configSystem.json. El de referencia (0) es el origen, (0, 0); los otros tres van
+# a ESQUINA_MM de las paredes, como quedan los impresos pegados en las esquinas.
+ESQUINAS = ('8', '9', '12')
+ESQUINA_MM = 80.0
+ESQUINA_SIGMA_MM = 5.0                # temblor de un marcador quieto en el piso
 
 # Jitter POR ROBOT: la marca de cada robot real es distinta (robot_profiles.json)
 try:
@@ -333,6 +340,12 @@ while sup.step(dt) != -1:
                 items.append(f'{rid},{x + random.gauss(0, sp):.1f},'
                              f'{y + random.gauss(0, sp):.1f},'
                              f'{(ang + random.gauss(0, sa)) % 360:.1f}')
+            w, h = ARENA_W * 1000, ARENA_H * 1000
+            lejos = (w - ESQUINA_MM, ESQUINA_MM), (ESQUINA_MM, h - ESQUINA_MM), \
+                    (w - ESQUINA_MM, h - ESQUINA_MM)
+            for mid, (ex, ey) in zip(ESQUINAS, lejos):
+                items.append(f'esquina:{mid},{ex + random.gauss(0, ESQUINA_SIGMA_MM):.1f},'
+                             f'{ey + random.gauss(0, ESQUINA_SIGMA_MM):.1f},0.0')
             payload = 'CAM|' + ';'.join(items)
         sock.sendto(payload.encode(), VISION_FEED)
 
