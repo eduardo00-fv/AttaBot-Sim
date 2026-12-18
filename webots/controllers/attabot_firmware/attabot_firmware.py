@@ -643,7 +643,8 @@ class AttabotFirmware:
                 return
             if self.search_color:
                 # Punto de patrulla alcanzado sin hallazgo → siguiente
-                gx, gy = random.uniform(350, 2050), random.uniform(350, 1200)
+                gx = random.uniform(350, self.arena_w - 350)
+                gy = random.uniform(350, self.arena_h - 350)
                 self.nav.start(gx, gy)
                 self.debug(f'patrulla → ({gx:.0f},{gy:.0f})')
                 self.nav_step(pose)
@@ -1184,7 +1185,8 @@ class AttabotFirmware:
 
         elif cmd == 'SEARCH_OBJECT':
             self.search_color = parts[1]
-            gx, gy = random.uniform(350, 2050), random.uniform(350, 1200)
+            gx = random.uniform(350, self.arena_w - 350)
+            gy = random.uniform(350, self.arena_h - 350)
             self.nav.start(gx, gy)
             self.debug(f'buscando objeto {self.search_color} — '
                        f'patrulla → ({gx:.0f},{gy:.0f})')

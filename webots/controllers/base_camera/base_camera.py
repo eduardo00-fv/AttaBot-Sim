@@ -65,7 +65,8 @@ dt = int(sup.getBasicTimeStep()) * 2
 # ── Descubrir los AttaBots del mundo ─────────────────────────────────────────
 robots = {}   # id (str) → node
 objects = []  # (color, node) — objetos consultables por COLOR_QUERY
-COLOR_BY_NAME = {'obstacle box': 'café', 'target rojo': 'rojo'}
+COLOR_BY_NAME = {'obstacle box': 'café', 'target rojo': 'rojo',
+                 'target verde': 'verde', 'target azul': 'azul'}
 children = sup.getRoot().getField('children')
 for i in range(children.getCount()):
     node = children.getMFNode(i)
@@ -147,9 +148,11 @@ last_pose_push = 0.0
 # render, así que Webots NO puede correr con --no-rendering. Se cierra con
 # MOVIE_STOP (el archivo queda corrupto si matás Webots grabando).
 MOVIE_PATH = os.environ.get('ATTABOT_MOVIE')
+# ATTABOT_MOVIE_ACCEL=4 graba a 4× (una búsqueda de 4 min queda en 1 min).
+MOVIE_ACCEL = int(os.environ.get('ATTABOT_MOVIE_ACCEL', '1'))
 movie_stopping = False
 if MOVIE_PATH:
-    sup.movieStartRecording(MOVIE_PATH, 1280, 720, 0, 90, 1, False)
+    sup.movieStartRecording(MOVIE_PATH, 1280, 720, 0, 90, MOVIE_ACCEL, False)
     print(f'[base] grabando video → {MOVIE_PATH}')
 
 
@@ -189,11 +192,50 @@ def stop_movie():
         print('[base] cerrando video…')
 
 
+# Rótulos del video. ATTABOT_LABEL_Y = altura de la primera línea (fracción del
+# cuadro, 0 arriba); el grabador de escenarios deja una franja abajo para el
+# texto. ATTABOT_ROBOT_TAGS=1 dibuja el número de cada robot encima de él.
+LABEL_Y0 = float(os.environ.get('ATTABOT_LABEL_Y', '0.015'))
+ROBOT_TAGS = os.environ.get('ATTABOT_ROBOT_TAGS') == '1'
+TAG_ID0 = 20                     # ids de rótulo de los números de robot
+
+
+def show_label(spec):
+    """LABEL.<n>|<texto>: texto sobreimpreso en la vista (y en el video), una
+    línea por n hacia abajo desde LABEL_Y0. Sin texto la borra. Sirve para que
+    un video muestre la orden que lo produjo."""
+    n, _, texto = spec.partition('|')
+    sup.setLabel(int(n), texto, 0.015, LABEL_Y0 + 0.055 * int(n), 0.07,
+                 0x101820, 0.0, 'Arial')
+
+
+def tag_robots():
+    """Número de cada robot encima de él en el video. Supone la vista cenital
+    que pone grabar_clips.encuadrar (sin perspectiva útil: x a la derecha, y del
+    mundo hacia arriba) y la proyecta con la posición y el FOV horizontal del
+    Viewpoint; el cuadro del video es 1280×720."""
+    vp = next((children.getMFNode(i) for i in range(children.getCount())
+               if children.getMFNode(i).getTypeName() == 'Viewpoint'), None)
+    if vp is None:
+        return
+    vx, vy, vz = vp.getField('position').getSFVec3f()
+    fov = vp.getField('fieldOfView').getSFFloat()
+    k = 640.0 / (vz * math.tan(fov / 2))          # px por metro en el piso
+    for rid, node in robots.items():
+        px, py, _ = node.getPosition()
+        u = (640 + (px - vx) * k + 14) / 1280
+        v = (360 - (py - vy) * k - 34) / 720
+        sup.setLabel(TAG_ID0 + int(rid), rid, u, v, 0.06, 0x101820, 0.0, 'Arial')
+
+
 def handle_control(msg):
-    """Modo solo-cámara: comandos de la base real (OCCLUDE.n, COLOR_QUERY.rid)."""
+    """Modo solo-cámara: comandos de la base real (OCCLUDE.n, COLOR_QUERY.rid,
+    LABEL.n|texto)."""
     global occluded_until
     target, _, instruction = msg.partition('.')
-    if target == 'OCCLUDE':
+    if target == 'LABEL':
+        show_label(instruction)
+    elif target == 'OCCLUDE':
         occluded_until = sup.getTime() + float(instruction)
         print(f'[base] cámara OCLUIDA por {instruction}s')
     elif target == 'MOVIE_STOP':
@@ -235,6 +277,9 @@ def handle_console(msg):
 
 while sup.step(dt) != -1:
     now = sup.getTime()
+
+    if ROBOT_TAGS:
+        tag_robots()
 
     if occluded_until and now >= occluded_until:
         occluded_until = 0.0

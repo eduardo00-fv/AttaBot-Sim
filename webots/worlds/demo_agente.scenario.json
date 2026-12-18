@@ -1,0 +1,33 @@
+{
+  "arena_mm": [
+    2400.0,
+    1750.0
+  ],
+  "n_obstacles": 2,
+  "n_structural": 0,
+  "occupancy_pct": 1.07,
+  "obstacle_area_d": [
+    2.6
+  ],
+  "passage_d": 3.57,
+  "passage_mm": 375.0,
+  "effective_passage_mm": 869.7,
+  "effective_passage_d": 8.28,
+  "world": "demo_agente.wbt",
+  "robots": 4,
+  "obstacles_mm": [
+    [
+      800.0,
+      1150.0,
+      150.0,
+      150.0
+    ],
+    [
+      1650.0,
+      450.0,
+      150.0,
+      150.0
+    ]
+  ],
+  "structural_mm": []
+}

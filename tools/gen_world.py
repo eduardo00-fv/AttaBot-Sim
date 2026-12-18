@@ -97,6 +97,19 @@ def obstacle(idx, tx, ty, sx, sy=None, h=OBSTACLE_HEIGHT_M):
             f'  boundingObject Box {{ size {sx:.3f} {sy:.3f} {h:.3f} }}\n}}\n')
 
 
+TARGET_RGB = {'rojo': '0.85 0.08 0.08', 'verde': '0.1 0.65 0.2', 'azul': '0.1 0.3 0.85'}
+
+
+def target(color, tx, ty):
+    """Objeto de búsqueda (SEARCH_OBJECT): un cilindro de 12 cm de diámetro. El
+    nombre 'target <color>' es lo que base_camera mira para contestar
+    COLOR_QUERY, así que el color sale del nombre y no de la apariencia."""
+    return (f'Solid {{\n  name "target {color}"\n  translation {tx:.3f} {ty:.3f} 0.06\n'
+            f'  children [ Shape {{ appearance PBRAppearance {{ baseColor {TARGET_RGB[color]} '
+            f'roughness 0.7 metalness 0 }} geometry Cylinder {{ radius 0.06 height 0.12 }} }} ]\n'
+            f'  boundingObject Cylinder {{ radius 0.06 height 0.12 }}\n}}\n')
+
+
 def parse_obstacle(spec):
     """'x,y,lado' · 'x,y,ancho,alto' · con sufijo ',S' = ESTRUCTURAL.
 
@@ -449,10 +462,23 @@ def main():
                     help='mm de disco libre en el centro (default 450 = anillo de '
                          'congregación + radio del robot), para que ningún robot '
                          'aparezca dentro de una caja')
+    ap.add_argument('--colors', metavar='R G B;R G B;...',
+                    help='color del cuerpo por robot, en orden de id (en un video '
+                         'con objetos de color conviene que ningún robot se les parezca)')
+    ap.add_argument('--targets', nargs='*', default=[], metavar='COLOR,X,Y',
+                    help='objetos de búsqueda en mm de lab (ej: rojo,1700,1200); '
+                         'colores: ' + ', '.join(TARGET_RGB))
     ap.add_argument('--out', required=True)
     ap.add_argument('--diagram', metavar='PNG', default=None,
                     help='dibuja el escenario a escala (planta) además del mundo')
     a = ap.parse_args()
+
+    propios = [c.strip() for c in a.colors.split(';')] if a.colors else []
+
+    def color_de(rid):
+        if rid <= len(propios):
+            return propios[rid - 1]
+        return LEADER_COLOR if rid == a.leader else COLORS[(rid - 1) % len(COLORS)]
 
     w, h = (float(v) for v in a.arena.split(','))
     hw, hh = w / 2.0, h / 2.0
@@ -509,22 +535,26 @@ def main():
             raise SystemExit(f'✗ --start trae {len(pts)} poses y hacen falta {a.robots}')
         for rid in range(1, a.robots + 1):
             xm, ym = pts[rid - 1]
-            color = LEADER_COLOR if rid == a.leader else COLORS[(rid - 1) % len(COLORS)]
+            color = color_de(rid)
             parts.append(robot(rid, xm / 1000.0 - hw, hh - ym / 1000.0, color, 0.0))
     elif a.scatter:
         seed = a.seed if a.seed is not None else 0
         for rid, xm, ym, th in scatter_poses(a.robots, w * 1000.0, h * 1000.0,
                                              obs, seed, a.leader):
-            color = LEADER_COLOR if rid == a.leader else COLORS[(rid - 1) % len(COLORS)]
+            color = color_de(rid)
             parts.append(robot(rid, xm / 1000.0 - hw, hh - ym / 1000.0,
                                color, th))
     else:
         followers = [r for r in range(1, a.robots + 1) if r != a.leader]
-        parts.append(robot(a.leader, 0.0, 0.0, LEADER_COLOR))
+        parts.append(robot(a.leader, 0.0, 0.0, color_de(a.leader)))
         for k, rid in enumerate(followers):
             ang = 2.0 * math.pi * k / len(followers)
             parts.append(robot(rid, rx * math.cos(ang), ry * math.sin(ang),
-                               COLORS[(rid - 1) % len(COLORS)]))
+                               color_de(rid)))
+
+    for spec in a.targets:
+        color, xm, ym = spec.split(',')
+        parts.append(target(color, float(xm) / 1000.0 - hw, hh - float(ym) / 1000.0))
 
     parts.append('Robot {\n  name "base_camera"\n  controller "base_camera"\n'
                  '  supervisor TRUE\n}\n')

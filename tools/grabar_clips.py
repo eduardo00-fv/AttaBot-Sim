@@ -182,16 +182,21 @@ def puerto_ocupado(port):
         s.close()
 
 
-os.makedirs(OUTDIR, exist_ok=True)
-pedidos = sys.argv[1:]
-sel = [c for c in CLIPS if not pedidos or c[0] in pedidos]
-hechos = []
-for nombre, mundo, cmds, extra in sel:
-    if grabar(nombre, mundo, cmds, extra):
-        hechos.append(nombre)
+def main():
+    os.makedirs(OUTDIR, exist_ok=True)
+    pedidos = sys.argv[1:]
+    sel = [c for c in CLIPS if not pedidos or c[0] in pedidos]
+    hechos = []
+    for nombre, mundo, cmds, extra in sel:
+        if grabar(nombre, mundo, cmds, extra):
+            hechos.append(nombre)
 
-print(f'\n=== {len(hechos)}/{len(sel)} clips ===')
-for n in hechos:
-    p = os.path.join(OUTDIR, f'{n}.mp4')
-    mb = os.path.getsize(p) / 1e6 if os.path.exists(p) else 0
-    print(f'  {n:14s} {mb:5.1f} MB  {p}')
+    print(f'\n=== {len(hechos)}/{len(sel)} clips ===')
+    for n in hechos:
+        p = os.path.join(OUTDIR, f'{n}.mp4')
+        mb = os.path.getsize(p) / 1e6 if os.path.exists(p) else 0
+        print(f'  {n:14s} {mb:5.1f} MB  {p}')
+
+
+if __name__ == '__main__':
+    main()
