@@ -16,7 +16,7 @@ La conversión con el mundo Webots ocurre solo en dos puntos:
   - yaw: dθ_cam = −ω_z·dt (el gyro de Webots es CCW+, la cámara CW+)
   - la pose absoluta solo la conoce la base virtual (base_camera.py)
 
-COMANDOS — 34 de los 37 que despacha el firmware (comandos.ino). Las respuestas
+COMANDOS — 38 de los 43 que despacha el firmware (comandos.ino). Las respuestas
 usan los MISMOS strings que el robot real, así que las herramientas del lab
 (ir_check.py, la consola, el agente) parsean igual la sim que el hardware.
 
@@ -33,6 +33,9 @@ usan los MISMOS strings que el robot real, así que las herramientas del lab
   Sesión        CONFIG|START|bcast · CONFIG|DEBUG|n · RESET
   Consulta      GET_STATUS · GET_YAW · GETPPR · COUNT_MESSAGE
                 SEND_COUNT_MESSAGE · SEARCH_OBJECT|color
+  Urnas         SAMPLE|A|B[|s] · DECIDE|dmvd/dmmd/dc|A|B[|inicial[|s]]
+                CP_CONFIG[|clave|valor] · OPINION|id|x|y|color|q (entre robots,
+                vía la base). Sin LED de opinión; RGBC de SAMPLE en 0.
   Calibración   PID|kp|ki|kd[|SAVE] · KFPID|R|H|Q · SETPPR|ppr[|SAVE]
 
 Los de Calibración se aceptan y contestan como el firmware pero NO cambian el
@@ -47,7 +50,8 @@ NO portados, y por qué:
   SELFTEST        diagnóstico de motor/encoder muerto. En una sim ideal siempre
                   pasa, así que no informa nada.
   COLOR_READ      devuelve RGBC crudo del APDS9960; la sim no modela ese sensor
-                  (el color le llega como etiqueta desde el supervisor).
+  COLOR_WB        (el color le llega como etiqueta desde el supervisor). Por
+  COLOR_K         lo mismo no hay balance de blancos ni umbral k que ajustar.
 """
 
 import json
@@ -107,6 +111,60 @@ LEADER_CAST_MS      = 250.0
 PROP_K_SIDE  = 55.0         # ° de bias lateral máximo (evasión proporcional)
 PROP_K_FRONT = 70.0         # ° de bias frontal máximo (tuneado en sim 2026-07-05)
 AVOID_HORIZON = 0.45        # m — distancia de reacción (tuneado en sim 2026-07-05)
+
+# SAMPLE (muestreo en dos urnas) y DECIDE (decisión colectiva), AttaBot.ino.
+SAMPLE_DEFAULT_S = 600
+SAMPLE_MIN_S     = 10
+SAMPLE_MAX_S     = 3600
+SEARCH_OBJECT_AHEAD_MM = 100.0   # dónde se informa el objeto, frente al robot
+# Perillas de CP_CONFIG: viven en RAM y vuelven a esto al reiniciar.
+CP_DEFAULTS = {'RANGE': 0.0, 'LOSS': 0, 'DISS_MEAN': 30.0, 'EXPL_SAMPLES': 2,
+               'EXPL_MAX': 180.0, 'LISTEN': 0}
+CP_BROADCAST_MS = 1000           # cada cuánto repite su OPINION quien difunde
+
+
+class Decision:
+    """DecisionState de src/decision/reglas.h: opinión propia (0 = urna A,
+    1 = urna B), fase, muestras de la exploración en curso y vecinos oídos."""
+    MAX_NEIGHBORS = 12
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.active = False
+        self.rule = 'dmvd'
+        self.opinion = 0
+        self.disseminating = False
+        self.phase_end_ms = 0.0
+        self.last_cast_ms = 0.0
+        self.expl = [0, 0]
+        self.quality = 0.0
+        self.rounds = 0
+        self.switches = 0
+        self.heard = {}              # id → (opinión, calidad), en orden de llegada
+
+    def hear(self, rid, op, q):
+        """La última opinión oída de cada vecino; hasta MAX_NEIGHBORS vecinos."""
+        if rid in self.heard or len(self.heard) < self.MAX_NEIGHBORS:
+            self.heard[rid] = (op, q)
+
+
+def to_float(text):
+    """String::toFloat de Arduino: lo que no es número vale 0."""
+    try:
+        return float(text)
+    except ValueError:
+        return 0.0
+
+
+def to_int(text):
+    """String::toInt de Arduino: corta los decimales y lo que no es número vale 0."""
+    try:
+        return int(float(text))
+    except ValueError:
+        return 0
+
 
 # Retardo tras completar una instrucción (instructionCompletedDelay, AttaBot.ino).
 INSTRUCTION_DONE_MS = 400
@@ -256,6 +314,11 @@ class AttabotFirmware:
         self.search_color = None
         self.awaiting_color = False
         self.approach_start = 0
+        # SAMPLE/DECIDE: el muestreo reusa la patrulla de la búsqueda con la
+        # urna A como search_color; acá van las urnas y los contadores.
+        self.sampling = None
+        self.dec = Decision()
+        self.cp = dict(CP_DEFAULTS)
 
         # Congregación (port del firmware nuevo: staging + slot del lado propio)
         self.cong_leader = None
@@ -463,12 +526,17 @@ class AttabotFirmware:
             elif self.now_ms() - self.approach_start > 6000:
                 self.stop_motors()
                 self.state = 'IDLE'
-                self.queue = [('MOVE', -80.0), ('TURN', 60.0), ('MOVE', 120.0)]
-                self.start_next()
+                if self.sampling:
+                    self.sampling['timeout'] += 1
+                    self.report_sample('agotada')
+                self.evade_and_resume()
         elif self.state == 'MOVE':
             # Búsqueda activa: algo de frente = candidato → aproximarse en
             # vez de evadir (los laterales siguen evadiendo normal)
+            # Difundiendo no se muestrea (Valentini, estados.ino): el objeto
+            # se evade como cualquier obstáculo.
             if self.search_color and self.move_sign > 0 \
+                    and not self.dec.disseminating \
                     and self.read_ir_dist()['front'] < 0.25:
                 self.queue.clear()
                 self.state = 'APPROACH'
@@ -920,6 +988,8 @@ class AttabotFirmware:
         self.disperse_target = None
         self.search_color = None
         self.awaiting_color = False
+        self.sampling = None             # sin SAMPLE_END, como el firmware
+        self.dec.reset()
         self.nav.is_active = False
         self.rw_budget_ms = 0.0
         self.queue.clear()
@@ -948,6 +1018,179 @@ class AttabotFirmware:
             self.queue.clear()
             self.stop_motors()
             self.state = 'IDLE'
+
+    # ── Muestreo en dos urnas y decisión colectiva (SAMPLE, DECIDE) ──────────
+    # Port de StartSampling/FinishSampling/ReportSample (comandos.ino,
+    # motores.ino) y del ciclo de decisión de navegacion.ino. La clasificación
+    # es la de la sim: el color llega como etiqueta de base_camera, sin RGBC.
+    def robot_pose(self):
+        """robotPose del firmware: la última pose de cámara, o la del EKF."""
+        if self.pose is not None:
+            return self.pose
+        return self.ekf.pose() if self.ekf.initialized else (0.0, 0.0, 0.0)
+
+    def start_sampling(self, a, b, seconds, who):
+        colores = ('rojo', 'verde', 'azul')
+        if a not in colores or b not in colores or a == b:
+            self.send_base(f'{who}: RECHAZADO, van dos colores distintos de '
+                           'rojo/verde/azul')
+            return False
+        if not SAMPLE_MIN_S <= seconds <= SAMPLE_MAX_S:
+            self.send_base(f'{who}: RECHAZADO, duracion fuera de '
+                           f'{SAMPLE_MIN_S}..{SAMPLE_MAX_S} s')
+            return False
+        self.dec.reset()
+        self.sampling = {'A': a, 'B': b, 'end_ms': self.now_ms() + seconds * 1000.0,
+                         'nA': 0, 'nB': 0, 'none': 0, 'timeout': 0}
+        self.search_color = a
+        self.awaiting_color = False
+        self.queue.clear()
+        gx = random.uniform(350, self.arena_w - 350)
+        gy = random.uniform(350, self.arena_h - 350)
+        self.nav.start(gx, gy)
+        self.debug(f'{who}: {a} contra {b} durante {seconds} s')
+        self.request_position()
+        return True
+
+    def report_sample(self, clase):
+        """SAMPLE|id|x|y|clase|R|G|B|C|nA|nB|ninguno|agotadas. RGBC va en 0: la
+        sim no modela el APDS9960 (igual que el firmware en una agotada)."""
+        x, y, ang = self.robot_pose()
+        ox = x + SEARCH_OBJECT_AHEAD_MM * math.cos(math.radians(ang))
+        oy = y + SEARCH_OBJECT_AHEAD_MM * math.sin(math.radians(ang))
+        s = self.sampling
+        self.send_base(f'SAMPLE|{self.robot_id}|{ox:.0f}|{oy:.0f}|{clase}|0|0|0|0'
+                       f'|{s["nA"]}|{s["nB"]}|{s["none"]}|{s["timeout"]}')
+
+    def evade_and_resume(self):
+        """SearchEvadeAndResume: se aleja del candidato y sigue patrullando, o
+        cierra el muestreo si ya no le queda tiempo."""
+        if self.sampling and self.now_ms() >= self.sampling['end_ms']:
+            self.finish_sampling('tiempo')
+            return
+        # Punto de patrulla nuevo: con el de antes el robot volvía al mismo
+        # objeto (18-12: un robot leyó 33 veces el mismo). El firmware sigue en
+        # RANDOM_WALK con otra dirección después de evadir.
+        if self.search_color:
+            self.nav.start(random.uniform(350, self.arena_w - 350),
+                           random.uniform(350, self.arena_h - 350))
+        self.queue = [('MOVE', -80.0), ('TURN', 60.0), ('MOVE', 120.0)]
+        self.start_next()
+
+    def finish_sampling(self, reason):
+        s = self.sampling
+        self.send_base(f'SAMPLE_END|{self.robot_id}|{s["A"]}|{s["nA"]}|{s["B"]}'
+                       f'|{s["nB"]}|{s["none"]}|{s["timeout"]}|{reason}')
+        self.debug(f'SAMPLE: terminado ({reason})')
+        self.decision_finish()
+        self.sampling = None
+        self.search_color = None
+        self.awaiting_color = False
+        self.nav.is_active = False
+        self.queue.clear()
+        self.stop_motors()
+        self.state = 'IDLE'
+
+    def decision_color(self, op):
+        return self.sampling['A'] if op == 0 else self.sampling['B']
+
+    def decision_report(self, phase):
+        d = self.dec
+        self.send_base(f'DECISION|{self.robot_id}|{phase}|'
+                       f'{self.decision_color(d.opinion)}|{d.quality:.2f}|'
+                       f'{len(d.heard)}|{d.rounds}|{d.switches}')
+
+    def decision_start_exploration(self):
+        d = self.dec
+        d.disseminating = False
+        d.expl = [0, 0]
+        d.heard.clear()
+        d.phase_end_ms = self.now_ms() + self.cp['EXPL_MAX'] * 1000.0
+        self.decision_report('explora')
+
+    def decision_start_dissemination(self):
+        """Difunde un tiempo exponencial de media DISS_MEAN·q; sin muestras no
+        hay calidad que anunciar y vuelve a explorar."""
+        d = self.dec
+        total = d.expl[0] + d.expl[1]
+        if total == 0:
+            self.decision_report('sin_muestras')
+            self.decision_start_exploration()
+            return
+        d.quality = d.expl[d.opinion] / total
+        u = random.randint(1, 1000000) / 1000000.0       # (0, 1], como el firmware
+        dur_s = -self.cp['DISS_MEAN'] * d.quality * math.log(u)
+        d.disseminating = True
+        if not self.cp['LISTEN']:
+            d.heard.clear()
+        d.phase_end_ms = self.now_ms() + dur_s * 1000.0
+        d.last_cast_ms = 0.0
+        self.decision_report('difunde')
+
+    def decision_apply_rule(self):
+        d = self.dec
+        before = d.opinion
+        vecinos = list(d.heard.values())
+        if vecinos:
+            if d.rule == 'dmvd':
+                d.opinion = random.choice(vecinos)[0]
+            elif d.rule == 'dc':
+                op, q = random.choice(vecinos)
+                if q > d.quality:
+                    d.opinion = op
+            else:                                   # dmmd: mayoría con la propia
+                votos = [1 - d.opinion, d.opinion]
+                for op, _ in vecinos:
+                    votos[op] += 1
+                if votos[0] > votos[1]:
+                    d.opinion = 0
+                elif votos[1] > votos[0]:
+                    d.opinion = 1
+        d.rounds += 1
+        if d.opinion != before:
+            d.switches += 1
+        self.decision_report('decide')
+
+    def decision_on_sample(self, urn):
+        """Las muestras que llegan difundiendo no cuentan: la calidad es de la
+        exploración."""
+        d = self.dec
+        if not d.active or d.disseminating:
+            return
+        d.expl[urn] += 1
+        if d.expl[0] + d.expl[1] >= self.cp['EXPL_SAMPLES']:
+            self.decision_start_dissemination()
+
+    def decision_tick(self):
+        d = self.dec
+        if not d.active:
+            return
+        now = self.now_ms()
+        if d.disseminating:
+            if d.last_cast_ms == 0 or now - d.last_cast_ms >= CP_BROADCAST_MS:
+                d.last_cast_ms = now
+                x, y, _ = self.robot_pose()
+                # Sin broadcast en localhost: va a la base, que lo reenvía.
+                self.send_base(f'OPINION|{self.robot_id}|{x:.0f}|{y:.0f}|'
+                               f'{self.decision_color(d.opinion)}|{d.quality:.2f}')
+            if now >= d.phase_end_ms:
+                self.decision_apply_rule()
+                self.decision_start_exploration()
+        elif now >= d.phase_end_ms:
+            self.decision_start_dissemination()
+
+    def decision_finish(self):
+        if not self.dec.active:
+            return
+        self.decision_report('fin')
+        self.dec.reset()
+
+    def cp_config_line(self, ok):
+        c = self.cp
+        return (f'CP_CONFIG{"" if ok else " RECHAZADO"}: RANGE={c["RANGE"]:.0f} '
+                f'LOSS={c["LOSS"]} DISS_MEAN={c["DISS_MEAN"]:.1f} '
+                f'EXPL_SAMPLES={c["EXPL_SAMPLES"]} EXPL_MAX={c["EXPL_MAX"]:.0f} '
+                f'LISTEN={c["LISTEN"]}')
 
     def status_line(self):
         """Réplica del STATUS de HandleGetStatus (comandos.ino:880), campo por
@@ -1174,6 +1417,8 @@ class AttabotFirmware:
             self.maybe_disperse_hop()
 
         elif cmd in ('CANCEL_CONGREGATION', 'ABORT_NAV', 'STOP'):
+            if cmd == 'ABORT_NAV' and self.sampling:
+                self.finish_sampling('abortado')
             self.cong_leader = None
             self.formation = None
             self.disperse_target = None
@@ -1187,6 +1432,9 @@ class AttabotFirmware:
             self.debug(f'{cmd} ejecutado')
 
         elif cmd == 'SEARCH_OBJECT':
+            # Un SAMPLE o DECIDE en curso no sobrevive con la urna B de antes.
+            self.sampling = None
+            self.dec.reset()
             self.search_color = parts[1]
             gx = random.uniform(350, self.arena_w - 350)
             gy = random.uniform(350, self.arena_h - 350)
@@ -1194,6 +1442,102 @@ class AttabotFirmware:
             self.debug(f'buscando objeto {self.search_color} — '
                        f'patrulla → ({gx:.0f},{gy:.0f})')
             self.request_position()
+
+        elif cmd == 'COLOR_RESPONSE' and self.sampling:
+            # Clasificar, contar, informar y seguir patrullando siempre. Una
+            # respuesta repetida (el reintento de COLOR_QUERY) no cuenta dos veces.
+            if not self.awaiting_color:
+                return
+            self.awaiting_color = False
+            color, s = parts[1], self.sampling
+            if color == s['A']:
+                s['nA'] += 1
+                clase, urn = color, 0
+            elif color == s['B']:
+                s['nB'] += 1
+                clase, urn = color, 1
+            else:
+                s['none'] += 1
+                clase, urn = 'ninguno', -1
+            self.debug(f'SAMPLE: color={color} → {clase}')
+            self.report_sample(clase)
+            if urn >= 0:
+                self.decision_on_sample(urn)
+            self.evade_and_resume()
+
+        elif cmd == 'SAMPLE':
+            seconds = SAMPLE_DEFAULT_S if len(parts) < 4 or parts[3] == '' \
+                else to_int(parts[3])
+            self.start_sampling(parts[1], parts[2], seconds, 'SAMPLE')
+
+        elif cmd == 'DECIDE':
+            # DECIDE|regla|colorA|colorB[|inicial[|segundos]]
+            rule = parts[1]
+            if rule not in ('dmvd', 'dmmd', 'dc'):
+                self.send_base('DECIDE: RECHAZADO, la regla es dmvd, dmmd o dc')
+                return
+            a, b = parts[2], parts[3]
+            inicial = parts[4] if len(parts) > 4 and parts[4] else 'azar'
+            if inicial not in (a, b, 'azar'):
+                self.send_base('DECIDE: RECHAZADO, la opinion inicial es colorA, '
+                               'colorB o azar')
+                return
+            seconds = to_int(parts[5]) if len(parts) > 5 and parts[5] \
+                else SAMPLE_DEFAULT_S
+            if not self.start_sampling(a, b, seconds, 'DECIDE'):
+                return
+            self.dec.active = True
+            self.dec.rule = rule
+            self.dec.opinion = random.randrange(2) if inicial == 'azar' \
+                else (0 if inicial == a else 1)
+            self.decision_start_exploration()
+
+        elif cmd == 'CP_CONFIG':
+            key = parts[1] if len(parts) > 1 else ''
+            val = parts[2] if len(parts) > 2 else ''
+            ok = True
+            if key == '':
+                pass                                  # solo informar
+            elif val == '':
+                ok = False
+            elif key == 'RANGE' and to_float(val) >= 0:
+                self.cp['RANGE'] = to_float(val)
+            elif key == 'LOSS' and 0 <= to_int(val) <= 100:
+                self.cp['LOSS'] = to_int(val)
+            elif key == 'DISS_MEAN' and to_float(val) > 0:
+                self.cp['DISS_MEAN'] = to_float(val)
+            elif key == 'EXPL_SAMPLES' and to_int(val) >= 1:
+                self.cp['EXPL_SAMPLES'] = to_int(val)
+            elif key == 'EXPL_MAX' and to_float(val) > 0:
+                self.cp['EXPL_MAX'] = to_float(val)
+            elif key == 'LISTEN' and val in ('0', '1'):
+                self.cp['LISTEN'] = int(val)
+            else:
+                ok = False
+            self.send_base(self.cp_config_line(ok))
+
+        elif cmd == 'OPINION':
+            # OPINION|id|x|y|color|calidad, de un robot que difunde. Lo filtra el
+            # RECEPTOR: propio, pérdida simulada, alcance y urnas.
+            d = self.dec
+            if not d.active or (not d.disseminating and not self.cp['LISTEN']):
+                return
+            if parts[1] == self.robot_id:
+                return
+            if self.cp['LOSS'] > 0 and random.randrange(100) < self.cp['LOSS']:
+                return
+            if self.cp['RANGE'] > 0:
+                x, y, _ = self.robot_pose()
+                if math.hypot(to_float(parts[2]) - x,
+                              to_float(parts[3]) - y) > self.cp['RANGE']:
+                    return
+            if parts[4] == self.sampling['A']:
+                op = 0
+            elif parts[4] == self.sampling['B']:
+                op = 1
+            else:
+                return
+            d.hear(to_int(parts[1]), op, to_float(parts[5]))
 
         elif cmd == 'COLOR_RESPONSE':
             self.awaiting_color = False
@@ -1374,6 +1718,13 @@ class AttabotFirmware:
             elif self.nav.is_active and self.waiting_pos \
                     and self.now_ms() - self.last_request > 3000:
                 self.request_position()
+            # Reloj de DECIDE y fin del muestreo por tiempo. Una aproximación o
+            # una consulta de color en curso termina primero, como en el
+            # firmware (la muestra cuenta y después cierra).
+            self.decision_tick()
+            if self.sampling and self.now_ms() >= self.sampling['end_ms'] \
+                    and self.state != 'APPROACH' and not self.awaiting_color:
+                self.finish_sampling('tiempo')
             # Reintento de COLOR_QUERY si la respuesta se perdió
             if self.awaiting_color and self.now_ms() - self.approach_start > 2500:
                 self.approach_start = self.now_ms()

@@ -8,7 +8,7 @@ Hace el papel de la cámara ArUco + base del lab, hablando el MISMO protocolo:
     CW), con el jitter medido en el lab (σ=30mm, 2°).
   - EMPUJA POSE|x|y|θ a cada robot ~20 Hz sin que la pidan, como sendPositions()
     de la base real. Ocluida, calla en ambos caminos.
-  - Rebroadcast de LEADER_POSITION a todos los robots (como el broadcast UDP).
+  - Rebroadcast de LEADER_POSITION y OPINION a todos los robots (como el broadcast UDP).
   - Imprime todo DEBUG/STATUS que envían los robots.
   - Log periódico de poses reales: línea "POS|id|x|y|θ" cada 2 s.
 
@@ -363,7 +363,9 @@ while sup.step(dt) != -1:
                             addr)
             elif msg == 'COLOR_QUERY':
                 sock.sendto(f'COLOR_RESPONSE|{query_color(sender)}'.encode(), addr)
-            elif msg.startswith('LEADER_POSITION'):
+            elif msg.startswith(('LEADER_POSITION', 'OPINION')):
+                # Broadcasts entre robots: acá no hay broadcast UDP, así que
+                # la base los reenvía a todos menos al que lo mandó.
                 for rid in robots:
                     if rid != sender:
                         sock.sendto(msg.encode(), robot_addr(rid))
