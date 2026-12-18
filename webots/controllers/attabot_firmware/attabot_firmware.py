@@ -119,10 +119,13 @@ FW_STATE = {'WAIT': 0, 'MOVE': 2, 'TURN': 3, 'SETTLE': 3, 'STOP': 4,
 
 MOVE_SPEED   = 8.0          # rad/s de rueda (~178 mm/s)
 TURN_SPEED   = 2.5          # rad/s de rueda (~77 °/s de giro)
-TURN_LEAD    = 3.0          # ° de brake-lead (como el firmware)
-TURN_TOL     = 3.0          # ° tolerancia final
+# Giro asistido: los valores de AttaBot.ino desde 5f74bbf (13-10). Con el lead de
+# 3° de antes cada giro quedaba ~2.5° corto, bajo la tolerancia, y no se corregía
+# (igual en la sim: 65 giros con |err| medio 2.4°, 18-12).
+TURN_LEAD    = 0.5          # ° de brake-lead (imuTurnBrakeLead)
+TURN_TOL     = 3.0          # ° tolerancia final (imuTurnTolerance)
 TURN_MAX_COR = 4            # correcciones iterativas máximas
-SETTLE_MS    = 300
+SETTLE_MS    = 400          # imuTurnSettleMs
 
 # MEET (congregación sobre un punto virtual). Mismos valores que el firmware:
 # el anillo sale de la SEPARACIÓN entre slots vecinos, R = sep/(2·sin(π/n)), que
