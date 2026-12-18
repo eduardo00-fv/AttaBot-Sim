@@ -48,7 +48,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from experimento_base_real import Tail, kill_webots, DEFAULT_BASE  # noqa: E402
+from experimento_base_real import Tail, kill_webots, DEFAULT_BASE, python_base  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORLDS = os.path.join(REPO, 'webots', 'worlds')
@@ -121,7 +121,7 @@ def run_once(world, plan, a, raw, log_prefix, gt_path=None):
     time.sleep(2)
     t0 = time.time()
     base = subprocess.Popen(
-        [sys.executable, '-u', 'AttaBot_Base.py', '--sim', '--headless',
+        [python_base(a.base_dir), '-u', 'AttaBot_Base.py', '--sim', '--headless',
          '--robots', str(n)],
         cwd=a.base_dir, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, text=True, env=env)
@@ -187,7 +187,7 @@ def run_once(world, plan, a, raw, log_prefix, gt_path=None):
             console(f'BROADCAST.MEET|{dest[0]:.0f}|{dest[1]:.0f}')
             centro = (float(dest[0]), float(dest[1]))
         else:
-            console(f'CONGREGATION.{leader}')
+            console(f'BASE.CONGREGATION|{leader}')
             centro = None
         t_cong = time.time()
         ok_since = None

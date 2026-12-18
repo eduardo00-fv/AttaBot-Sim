@@ -7,7 +7,7 @@ Con la base REAL controlando Webots:
   1. DISPERSE|600  — los 4 robots parten en clúster (mín. ~450mm) y se
      repelen hasta que cada uno tiene a su vecino más cercano a ≥600mm.
      Métrica: distancia mínima entre pares (ground truth POS de Webots).
-  2. FORMATION.{linea,cuna,circulo} 1 — el líder se fija en el centro y cada
+  2. BASE.FORMATION|{linea,cuna,circulo}|1 — el líder se fija en el centro y cada
      figura re-asigna a los seguidores con slots anti-cruce de la base.
      Métrica (ground truth POS, espaciado s=250): linea [s,s,2s], cuna
      [s√2,s√2,2s√2], circulo [s,s,s], cada distancia al líder ±120mm.
@@ -25,7 +25,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from experimento_base_real import Tail, kill_webots, DEFAULT_BASE, WORLD  # noqa: E402
+from experimento_base_real import Tail, kill_webots, DEFAULT_BASE, python_base, WORLD  # noqa: E402
 
 RAW_LOG = '/tmp/experimento_enjambre.log'
 RE_POS = re.compile(r'^POS\|(\d+)\|(-?[\d.]+)\|(-?[\d.]+)\|(-?[\d.]+)')
@@ -70,7 +70,7 @@ def main():
     t0 = time.time()
 
     base = subprocess.Popen(
-        [sys.executable, '-u', 'AttaBot_Base.py', '--sim', '--headless',
+        [python_base(a.base_dir), '-u', 'AttaBot_Base.py', '--sim', '--headless',
          '--robots', '4'],
         cwd=a.base_dir, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, text=True, env=env)
@@ -149,7 +149,7 @@ def main():
         time.sleep(2)
         LX, LY, S = 1200.0, 775.0, 250.0
         mark = len(base_tail.lines)
-        console(f'GOTO.1 {LX:.0f} {LY:.0f}')
+        console(f'1.GT|{LX:.0f}|{LY:.0f}')
         if base_tail.wait_for('NAV: llegó', 150, start=mark) is None:
             print('[exp] FATAL: el líder no llegó al centro')
             return 1
@@ -168,7 +168,7 @@ def main():
         for shape, expected in shapes:
             console('BROADCAST.CANCEL_CONGREGATION')
             time.sleep(2)
-            console(f'FORMATION.{shape} 1 {S:.0f}')
+            console(f'BASE.FORMATION|{shape}|1|{S:.0f}')
             deadline, dists = time.time() + 240, None
             while time.time() < deadline:
                 poses = latest_poses(webots_tail)

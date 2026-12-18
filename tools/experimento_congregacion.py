@@ -30,7 +30,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from experimento_base_real import Tail, kill_webots, DEFAULT_BASE, WORLD  # noqa: E402
+from experimento_base_real import Tail, kill_webots, DEFAULT_BASE, python_base, WORLD  # noqa: E402
 
 RAW_LOG = '/tmp/experimento_congregacion.log'
 RE_POS = re.compile(r'^POS\|(\d+)\|(-?[\d.]+)\|(-?[\d.]+)\|(-?[\d.]+)')
@@ -91,7 +91,7 @@ def main():
     t0 = time.time()
 
     base = subprocess.Popen(
-        [sys.executable, '-u', 'AttaBot_Base.py', '--sim', '--headless',
+        [python_base(a.base_dir), '-u', 'AttaBot_Base.py', '--sim', '--headless',
          '--robots', str(a.robots)],
         cwd=a.base_dir, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, text=True, env=env)
@@ -125,7 +125,7 @@ def main():
         time.sleep(5)
 
         followers = [r for r in ids if r != a.leader]
-        console(f'CONGREGATION.{a.leader}')
+        console(f'BASE.CONGREGATION|{a.leader}')
         deadline = time.time() + a.timeout
         while time.time() < deadline:
             poses = latest_poses(webots_tail)

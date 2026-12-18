@@ -31,6 +31,14 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORLD = os.path.join(REPO, 'webots', 'worlds', 'attabot.wbt')
 # Atta-Bot-P_ed vive al lado de este repo (~/Proyectos/attabot/).
 DEFAULT_BASE = os.path.join(os.path.dirname(REPO), 'Atta-Bot-P_ed', 'Base')
+
+
+def python_base(base_dir):
+    """El Python con que corre la Base: el de su .venv, como en el lab. Con el
+    del sistema puede faltar o cambiar alguna dependencia (OpenCV 4.13 no trae
+    cv2.setLogLevel y la Base se caía al arrancar)."""
+    venv = os.path.join(base_dir, '.venv', 'bin', 'python')
+    return venv if os.path.exists(venv) else sys.executable
 RAW_LOG = '/tmp/experimento_base_real.log'
 
 
@@ -105,7 +113,7 @@ def main():
 
     # ── 1. Base real primero (toma el puerto 6060) ──────────────────────────
     base = subprocess.Popen(
-        [sys.executable, '-u', 'AttaBot_Base.py', '--sim', '--headless'],
+        [python_base(a.base_dir), '-u', 'AttaBot_Base.py', '--sim', '--headless'],
         cwd=a.base_dir, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, text=True, env=env)
     base_tail = Tail(base, 'base', raw)
@@ -147,9 +155,9 @@ def main():
 
         # ── 3. Escenario: GT + oclusión ──────────────────────────────────────
         mark = len(base_tail.lines)
-        console('GOTO.1 1800 1000')
+        console('1.GT|1800|1000')
         time.sleep(8)
-        console('OCCLUDE.6')
+        console('BASE.OCCLUDE|6')
 
         idx = base_tail.wait_for('NAV: llegó', 180, start=mark)
         if idx is None:
@@ -158,7 +166,7 @@ def main():
         print(f'[exp] ✓ GT completado (t={time.time()-t0:.0f}s)', flush=True)
 
         # ── 4. Congregación (robot 2 → staging → slot) ───────────────────────
-        console('CONGREGATION.1')
+        console('BASE.CONGREGATION|1')
         idx = base_tail.wait_for('staging listo', 120, start=idx)
         if idx is None:
             print('[exp] FATAL: el follower no completó el staging')

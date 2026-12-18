@@ -28,7 +28,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from experimento_base_real import DEFAULT_BASE, Tail, kill_webots  # noqa: E402
+from experimento_base_real import DEFAULT_BASE, Tail, kill_webots, python_base  # noqa: E402
 from grabar_clips import ASPECTO, FOV_H, VIEWPOINT_RX, esperar  # noqa: E402
 
 SIM = os.path.dirname(HERE)
@@ -185,7 +185,7 @@ class Grabacion:
         env.setdefault('DISPLAY', ':0')
         raw = open(os.path.join(OUTDIR, f'{self.nombre}.base.log'), 'w')
         self.base = subprocess.Popen(
-            [sys.executable, '-u', 'AttaBot_Base.py', '--sim', '--headless'],
+            [python_base(BASE_DIR), '-u', 'AttaBot_Base.py', '--sim', '--headless'],
             cwd=BASE_DIR, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, env=env)
         self.bt = Tail(self.base, 'base', raw)

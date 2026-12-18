@@ -123,8 +123,8 @@ were caught there before the first real run.
 When the real base station takes port 6060, `base_camera.py` detects it and drops into
 **camera-only mode**: it emits detections (with each marker's measured jitter) to the
 base over UDP and stops answering position requests itself. Commands are then typed into
-the base's own console, exactly as in the lab (`GOTO.1 x y`, `CONGREGATION.1`,
-`OCCLUDE.10`).
+the base's own console, exactly as in the lab (`1.GT|x|y`, `BASE.CONGREGATION|1`,
+`BASE.OCCLUDE|10`).
 
 On Arch Linux, use the Webots **flatpak** (`com.cyberbotics.webots`) — the AUR
 `webots-bin` package segfaults on rendering start-up. Details in
