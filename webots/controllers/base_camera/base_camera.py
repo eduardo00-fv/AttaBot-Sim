@@ -38,7 +38,15 @@ from controller import Supervisor
 # lee del piso del mundo (Solid "floor"), porque cambia por escenario — lab
 # 2.4×1.75, simulación grande de 10 robots 3.8×2.8.
 ARENA_W, ARENA_H = 2.4, 1.55
-NOISE_POS, NOISE_ANG = 30.0, 2.0      # jitter ArUco genérico (mm, grados)
+# Temblor de la pose con el robot quieto, medido en los PositionLogs del lab
+# (803 ventanas de 60 cuadros, 2026-12-22): mediana 6.8 mm por eje y 0.25°, con
+# correlación 0.17 a 0.11 s, y saltos de más de 60 mm en ~0.35 % de los cuadros.
+# Antes era ruido blanco de 30 mm y 2°, y el filtro de poses del firmware
+# rechazaba muchas más que en el lab.
+NOISE_POS, NOISE_ANG = 6.8, 0.25         # mm por eje, grados
+NOISE_TAU = 0.063                        # s — correlación entre cuadros
+OUTLIER_P = 0.0035                       # por cuadro
+OUTLIER_MM = (60.0, 150.0)
 
 # Modo SOLO-CÁMARA (base real corriendo AttaBot_Base.py --sim en :6060):
 VISION_FEED = ('127.0.0.1', 6055)     # adónde va el feed CAM|id,x,y,ang;...
@@ -62,9 +70,29 @@ except (FileNotFoundError, json.JSONDecodeError):
     PROFILES = {}
 
 
-def aruco_noise(rid):
+_ruido = {}   # rid → (t, [nx, ny, na], [sx, sy]) del último cuadro
+
+
+def pose_vista(rid, now, x, y, ang):
+    """La pose que ve la cámara: verdadera + temblor correlado + algún salto.
+
+    Las llamadas dentro de un mismo cuadro devuelven el mismo temblor.
+    """
     p = PROFILES.get(rid, {})
-    return p.get('aruco_pos_sigma', NOISE_POS), p.get('aruco_ang_sigma', NOISE_ANG)
+    sp = p.get('aruco_pos_sigma', NOISE_POS)
+    sa = p.get('aruco_ang_sigma', NOISE_ANG)
+    t, n, salto = _ruido.get(rid, (-1e9, [0.0] * 3, [0.0] * 2))
+    if now - t >= POSE_INTERVAL * 0.9:
+        rho = math.exp(-(now - t) / NOISE_TAU)
+        k = math.sqrt(1 - rho * rho)
+        n = [rho * v + k * random.gauss(0, s) for v, s in zip(n, (sp, sp, sa))]
+        salto = [0.0, 0.0]
+        if random.random() < OUTLIER_P:
+            d, th = random.uniform(*OUTLIER_MM), random.uniform(0, 2 * math.pi)
+            salto = [d * math.cos(th), d * math.sin(th)]
+        _ruido[rid] = (now, n, salto)
+    return x + n[0] + salto[0], y + n[1] + salto[1], (ang + n[2]) % 360
+
 
 sup = Supervisor()
 dt = int(sup.getBasicTimeStep()) * 2
@@ -319,12 +347,8 @@ while sup.step(dt) != -1:
             and now >= occluded_until:
         last_pose_push = now
         for rid, node in robots.items():
-            x, y, ang = camera_pose(node)
-            sp, sa = aruco_noise(rid)
-            sock.sendto(f'POSE|{x + random.gauss(0, sp):.1f}'
-                        f'|{y + random.gauss(0, sp):.1f}'
-                        f'|{(ang + random.gauss(0, sa)) % 360:.1f}'.encode(),
-                        robot_addr(rid))
+            x, y, ang = pose_vista(rid, now, *camera_pose(node))
+            sock.sendto(f'POSE|{x:.1f}|{y:.1f}|{ang:.1f}'.encode(), robot_addr(rid))
 
     # Feed de visión a la base real (modo solo-cámara): detecciones con el
     # jitter de cada marca. Ocluida = frame sin markers, como taparle el lente.
@@ -339,10 +363,8 @@ while sup.step(dt) != -1:
                 if gt_file is not None:
                     gt_file.write(f'{sup.getTime():.2f},{rid},'
                                   f'{x:.1f},{y:.1f},{ang:.1f}\n')
-                sp, sa = aruco_noise(rid)
-                items.append(f'{rid},{x + random.gauss(0, sp):.1f},'
-                             f'{y + random.gauss(0, sp):.1f},'
-                             f'{(ang + random.gauss(0, sa)) % 360:.1f}')
+                x, y, ang = pose_vista(rid, now, x, y, ang)
+                items.append(f'{rid},{x:.1f},{y:.1f},{ang:.1f}')
             w, h = ARENA_W * 1000, ARENA_H * 1000
             lejos = (w - ESQUINA_MM, ESQUINA_MM), (ESQUINA_MM, h - ESQUINA_MM), \
                     (w - ESQUINA_MM, h - ESQUINA_MM)
@@ -370,11 +392,7 @@ while sup.step(dt) != -1:
             elif msg == 'REQUEST_POSITION':
                 if now < occluded_until:
                     continue                     # la base calla si no "ve"
-                x, y, ang = camera_pose(robots[sender])
-                sp, sa = aruco_noise(sender)
-                x += random.gauss(0, sp)
-                y += random.gauss(0, sp)
-                ang = (ang + random.gauss(0, sa)) % 360
+                x, y, ang = pose_vista(sender, now, *camera_pose(robots[sender]))
                 sock.sendto(f'POSITION_RESPONSE|{x:.1f}|{y:.1f}|{ang:.1f}'.encode(),
                             addr)
             elif msg == 'COLOR_QUERY':

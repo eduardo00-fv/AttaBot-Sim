@@ -74,6 +74,7 @@ Validated headless on 2026-07-04:
 - Goal navigation with full physics: arrives **6 mm** from the goal; `TURN` closes the
   loop with iterative IMU correction.
 - On-board EKF: innovations of 30–37 mm against 30 mm of injected ArUco jitter — healthy.
+  (Since 2026-12-22 the jitter is 6.8 mm per axis, measured in 803 windows of lab logs.)
 - Blind goal navigation (`EKF_NAV` + a 12 s occlusion): avoided the obstacle without the
   camera and arrived **16 mm** from the goal; re-acquisition innovation 26 mm.
 - With per-robot asymmetries active: Atta_1 mean innovation 87 mm, Atta_2 37 mm — the
@@ -94,6 +95,24 @@ lab's protocol.
 firmware character for character, so the lab console, `ir_check.py` and the tooling
 parse simulation and hardware identically. The three that are not ported, and why, are
 listed in [docs/COMMAND_REFERENCE.md](docs/COMMAND_REFERENCE.md).
+
+### Running the real firmware
+
+The Python replica drifts every time the robot's firmware changes. The robots can run
+the actual firmware instead, compiled for the PC from the robot repository (nothing is
+copied here):
+
+```bash
+firmware_real/compilar.sh                 # ATTABOT_REPO=/path if it is not next to this repo
+ATTABOT_REAL=1 webots webots/worlds/attabot.wbt
+python3 tools/prueba_firmware_real.py     # headless check: MOVE, TURN, GT, ABORT_NAV
+```
+
+`robot_webots.cpp` runs `setup()` and `loop()` in lockstep with Webots, over the fake
+hardware of the firmware's own tests. The motor model was fitted to encoder/PWM traces of
+a real robot. Not modelled: the ESP32's real loop time, I2C stalls and packet loss; the
+proximity curve and the colours are approximations. Without `ATTABOT_REAL` the replica
+runs, which is still what supports `NAV_CONFIG|AVOID/IR_RANGE/PROP`.
 
 ## Quickstart
 

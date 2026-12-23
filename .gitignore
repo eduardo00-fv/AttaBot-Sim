@@ -9,3 +9,4 @@ webots/worlds/topo_*
 webots/gt_logs/
 webots/worlds/.*.wbproj*
 webots/worlds/.*.jpg
+firmware_real/build/

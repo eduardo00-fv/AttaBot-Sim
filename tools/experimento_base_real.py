@@ -154,6 +154,9 @@ def main():
         time.sleep(4)   # TURN|-90 de printRobots
 
         # ── 3. Escenario: GT + oclusión ──────────────────────────────────────
+        # El firmware real (ATTABOT_REAL=1) solo avisa 'NAV: llegó' con debug.
+        console('1.CONFIG|DEBUG|1')
+        console('2.CONFIG|DEBUG|1')
         mark = len(base_tail.lines)
         console('1.GT|1800|1000')
         time.sleep(8)
@@ -167,11 +170,9 @@ def main():
 
         # ── 4. Congregación (robot 2 → staging → slot) ───────────────────────
         console('BASE.CONGREGATION|1')
-        idx = base_tail.wait_for('staging listo', 120, start=idx)
-        if idx is None:
-            print('[exp] FATAL: el follower no completó el staging')
-            return 1
-        idx = base_tail.wait_for('NAV: llegó', 120, start=idx)
+        # El staging depende de por dónde entre: lo que cuenta es que el
+        # seguidor llegue a su lugar.
+        idx = base_tail.wait_for('ID: 2, NAV: llegó', 120, start=idx)
         if idx is None:
             print('[exp] FATAL: el follower no llegó al slot')
             return 1

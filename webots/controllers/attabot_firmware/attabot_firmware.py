@@ -1745,4 +1745,8 @@ class AttabotFirmware:
 
 
 if __name__ == '__main__':
-    AttabotFirmware().run()
+    if os.environ.get('ATTABOT_REAL') == '1':
+        from attabot_real import AttabotReal
+        AttabotReal(load_profile).run()
+    else:
+        AttabotFirmware().run()
